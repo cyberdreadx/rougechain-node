@@ -76,3 +76,8 @@ export function ChainProvider({
 export function useChain(): ChainContextValue {
   return useContext(ChainContext);
 }
+
+/** i18next options that pick a label's `_testnet` variant on testnet (e.g. "Testnet" for "Mainnet"). */
+export function useNetworkLabelContext(): { context?: "testnet" } {
+  return useChain().network === "testnet" ? { context: "testnet" } : {};
+}

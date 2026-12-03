@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Button, Status, CodeBlock } from "@rougechain/ui";
 import { useNetwork } from "../Network";
+import { useNetworkLabelContext } from "../explorer/chain";
 import { DOCS_URL } from "../ecosystem/apps";
 import { quote } from "../Swap";
 import { useTranslation } from "react-i18next";
@@ -172,6 +173,7 @@ export function ValidatorsPreview() {
   const wallet = useWalletIdentity();
   const n = useNetwork();
   const { t } = useTranslation("common");
+  const net = useNetworkLabelContext();
   return (
     <div className="explore-content">
       <Status state={n.state}>{t(`network.state.${n.state}`)}</Status>
@@ -184,7 +186,7 @@ export function ValidatorsPreview() {
       <div className="network-height">
         {n.data ? fmtInt(n.data.validators) : "—"}
       </div>
-      <p>{t("previews.validators.reported")}</p>
+      <p>{t("previews.validators.reported", net)}</p>
       <a className="text-link" href={DOCS_URL}>
         {t("previews.validators.nodeDocs")} ↗
       </a>

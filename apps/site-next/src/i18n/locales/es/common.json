@@ -309,6 +309,7 @@
     "watermark": "Elige una app en el lanzador para restaurar tu espacio de trabajo.",
     "status": {
       "mainnet": "MAINNET",
+      "mainnet_testnet": "TESTNET",
       "open_one": "{{count}} ABIERTO",
       "open_other": "{{count}} ABIERTOS",
       "saveOn": "AUTOGUARDADO DEL DISEÑO ACTIVO",
@@ -330,6 +331,7 @@
   "views": {
     "network": {
       "kicker": "ROUGECHAIN MAINNET",
+      "kicker_testnet": "ROUGECHAIN TESTNET",
       "connected": "API conectada",
       "latest": "ÚLTIMO BLOQUE REPORTADO",
       "validators": "Validadores",
@@ -422,6 +424,7 @@
       "title": "Validadores de la red",
       "connected": "Cartera conectada · sin cuenta de staking cargada",
       "reported": "Reportado por la API pública · mainnet",
+      "reported_testnet": "Reportado por la API pública · testnet",
       "nodeDocs": "Documentación para ejecutar un nodo",
       "staking": "Propuesta de arquitectura de staking",
       "unavailable": "Staking no disponible"

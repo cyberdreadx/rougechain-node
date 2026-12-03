@@ -1,6 +1,7 @@
 {
   "hero": {
     "status": "Mainnet",
+    "status_testnet": "Testnet",
     "kicker": "全新的密码学基础",
     "title": "后量子<br/><grad>自创世起。</grad>",
     "lead": "一条可编程的 Layer 1，<dbr/>围绕 NIST 标准化的后量子密码学构建。<dbr/>新时代，从底层开始。",
@@ -17,6 +18,7 @@
     "programmable": "天生可编程",
     "seeNetwork": "查看网络",
     "exploreMainnet": "探索 Mainnet",
+    "exploreMainnet_testnet": "探索 Testnet",
     "readOnly": "只读网络浏览器"
   },
   "technology": {
@@ -207,6 +209,7 @@
       "caption": "界面示意 · ROUGECHAIN DEX",
       "title": "兑换",
       "network": "MAINNET",
+      "network_testnet": "TESTNET",
       "pay": "支付",
       "receive": "获得",
       "route": "路径",

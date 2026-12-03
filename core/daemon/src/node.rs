@@ -942,6 +942,8 @@ pub struct L1Node {
     verified_final: Arc<Mutex<std::collections::BTreeSet<u64>>>,
     /// FINALITY_V2: newly recorded valid votes (own or relayed) waiting to be offered to peers
     vote_outbox: Arc<Mutex<std::collections::VecDeque<VoteMessage>>>,
+    /// One block import at a time (see `import_block`).
+    block_import_lock: Arc<Mutex<()>>,
     /// Test-only, PER-NODE copies of the thread-local gates, captured at construction, so a node
     /// behaves the same on server / blocking-pool threads of a real-networking devnet test.
     #[cfg(test)]
@@ -1091,6 +1093,7 @@ impl L1Node {
             validator_replay: Arc::new(Mutex::new(None)),
             verified_final: Arc::new(Mutex::new(std::collections::BTreeSet::new())),
             vote_outbox: Arc::new(Mutex::new(std::collections::VecDeque::new())),
+            block_import_lock: Arc::new(Mutex::new(())),
             #[cfg(test)]
             test_v2_gate: TEST_FINALITY_V2_ACTIVATION.with(|c| c.get()),
             #[cfg(test)]
@@ -1562,6 +1565,12 @@ impl L1Node {
 
     /// Import a block from a peer (for P2P sync)
     pub fn import_block(&self, block: BlockV1) -> Result<(), String> {
+        // One block import at a time. The same block can arrive twice at the same moment (by
+        // broadcast and by sync); without this, both copies pass the "extends the tip" check
+        // before either is stored and both are applied. From the state-root activation the
+        // second copy fails the root check; below it nothing caught it. No rule changes: the
+        // second copy now fails as "doesn't extend the tip".
+        let _import_guard = self.block_import_lock.lock().map_err(|_| "block import lock")?;
         // SHIELD_V2, R1-1: below activation this node must accept, apply and store exactly what
         // the previous release does. That release's `TxPayload` has no `shield_v2_*` fields, so
         // its deserialisation drops them on arrival; do the same before any rule reads the block.
@@ -18056,5 +18065,39 @@ mod testnet_mint_authority_tests {
         assert_eq!(n.apply_identity_for(&tx, &own), own);
         let (_d2, m) = node(crate::upgrades::MAINNET_CHAIN_ID);
         assert_eq!(m.apply_identity_for(&tx, &own), own);
+    }
+}
+
+#[cfg(test)]
+mod concurrent_import_tests {
+    use super::*;
+    use super::bridge_r1_daemon_tests::{fund_xrge, signed, TmpDir};
+    use quantum_vault_crypto::pqc_keygen;
+    use std::sync::Arc;
+
+    /// The same block delivered twice at the same moment (broadcast and sync) is applied once,
+    /// also below the state-root activation where no root check would catch a second apply.
+    #[test]
+    fn the_same_block_imported_concurrently_is_applied_once() {
+        TEST_FORK_HEIGHT_OVERRIDE.with(|c| c.set(Some(u64::MAX))); // no state root in headers
+        let open = |d: &TmpDir| { let n = L1Node::new(NodeOptions { data_dir: d.0.clone(), chain: ChainConfig { chain_id: "test".to_string(), genesis_time: 0, block_time_ms: 1000 }, mine: true,
+            bridge_withdraw_store: None, bridge_authority_keys: Vec::new(), genesis_allocations: Vec::new(), genesis_validators: Vec::new() }).expect("node"); n.init().expect("init"); Arc::new(n) };
+        let (da, db) = (TmpDir::new(), TmpDir::new());
+        let (a, b) = (open(&da), open(&db));
+        let user = pqc_keygen();
+        for n in [&a, &b] { fund_xrge(n, &user.public_key_hex, 1_000.0); }
+        let tx = signed(TxV1 { version: 1, tx_type: "transfer".into(), from_pub_key: user.public_key_hex.clone(), nonce: 1,
+            payload: TxPayload { to_pub_key_hex: Some("bob".into()), amount: Some(10), ..Default::default() }, fee: 0.1, sig: String::new(), signed_payload: None }, &user.secret_key_hex);
+        a.mempool.lock().unwrap().insert("t1".into(), tx);
+        let block = a.mine_pending().unwrap().expect("block");
+        let expected = a.get_balance_quanta(&user.public_key_hex).unwrap();
+        let results: Vec<Result<(), String>> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..8).map(|_| { let (b, block) = (b.clone(), block.clone()); s.spawn(move || { TEST_FORK_HEIGHT_OVERRIDE.with(|c| c.set(Some(u64::MAX))); b.import_block(block) }) }).collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1, "exactly one import succeeds: {results:?}");
+        assert!(results.iter().filter_map(|r| r.as_ref().err()).all(|e| e.contains("doesn't extend")), "{results:?}");
+        assert_eq!(b.tip_height().unwrap(), 1);
+        assert_eq!(b.get_balance_quanta(&user.public_key_hex).unwrap(), expected, "the transfer was debited once");
     }
 }

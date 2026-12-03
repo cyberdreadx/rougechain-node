@@ -13,8 +13,10 @@ import { GITHUB } from "./Shell";
 import { NetworkMetrics, DataNote } from "./Network";
 import MarketingSections from "./MarketingSections";
 import { Trans, useTranslation } from "react-i18next";
+import { useNetworkLabelContext } from "./explorer/chain";
 export default function Home() {
   const { t } = useTranslation("marketing");
+  const net = useNetworkLabelContext();
   const reduced = useReducedMotion();
   const page = useRef<HTMLElement>(null);
   // Page scroll starts at the first pixel, including the header above the hero.
@@ -33,7 +35,7 @@ export default function Home() {
             transition={{ duration: 0.5 }}
           >
             <div className="hero-kicker">
-              <Status state="demo">{t("hero.status")}</Status>
+              <Status state="demo">{t("hero.status", net)}</Status>
               <span className="kicker-sep" />
               <span className="mono muted">{t("hero.kicker")}</span>
             </div>
@@ -131,7 +133,7 @@ export default function Home() {
           <a href="/explorer">
             <span className="proof-label">{t("proof.seeNetwork")}</span>
             <strong>
-              {t("proof.exploreMainnet")} <ArrowUpRight size={21} />
+              {t("proof.exploreMainnet", net)} <ArrowUpRight size={21} />
             </strong>
             <span>{t("proof.readOnly")}</span>
           </a>

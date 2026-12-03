@@ -12,16 +12,18 @@ import type { WorkspaceView } from "./model";
 import { ArrowUpRight, Box } from "lucide-react";
 import { Status, TextLink, CodeBlock } from "@rougechain/ui";
 import { useNetwork } from "../Network";
+import { useNetworkLabelContext } from "../explorer/chain";
 import { DOCS, GITHUB } from "../Shell";
 import { useTranslation } from "react-i18next";
 import { fmtInt } from "../i18n/format";
 export function ExploreNetworkView() {
   const n = useNetwork();
   const { t } = useTranslation("common");
+  const net = useNetworkLabelContext();
   return (
     <div className="explore-content network-view">
       <div className="pane-kicker">
-        <span>{t("views.network.kicker")}</span>
+        <span>{t("views.network.kicker", net)}</span>
         <Status state={n.state}>
           {n.state === "live"
             ? t("views.network.connected")

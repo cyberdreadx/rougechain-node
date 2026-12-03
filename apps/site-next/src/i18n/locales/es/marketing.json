@@ -1,6 +1,7 @@
 {
   "hero": {
     "status": "Mainnet",
+    "status_testnet": "Testnet",
     "kicker": "UNA NUEVA BASE CRIPTOGRÁFICA",
     "title": "Post-cuántica<br/><grad>desde el génesis.</grad>",
     "lead": "Una capa 1 programable construida sobre<dbr/> criptografía post-cuántica estandarizada por el NIST.<dbr/> La próxima era empieza desde la base.",
@@ -17,6 +18,7 @@
     "programmable": "Programable por diseño",
     "seeNetwork": "VER LA RED",
     "exploreMainnet": "Explora la mainnet",
+    "exploreMainnet_testnet": "Explora la testnet",
     "readOnly": "Explorador de red de solo lectura"
   },
   "technology": {
@@ -207,6 +209,7 @@
       "caption": "INTERFAZ ILUSTRATIVA · DEX DE ROUGECHAIN",
       "title": "SWAP",
       "network": "MAINNET",
+      "network_testnet": "TESTNET",
       "pay": "PAGAS",
       "receive": "RECIBES",
       "route": "Ruta",

@@ -35,6 +35,7 @@ import i18n from "../i18n";
 import { fmtInt } from "../i18n/format";
 import { apps } from "../ecosystem/apps";
 import { useNetwork } from "../Network";
+import { useNetworkLabelContext } from "../explorer/chain";
 import { BlockDetail } from "./BlockDetail";
 import { Launcher } from "./Launcher";
 import { PreviewContext, type BlockPreview } from "./PreviewContext";
@@ -431,12 +432,13 @@ function StatusBar({
   onReset: () => void;
 }) {
   const n = useNetwork();
+  const net = useNetworkLabelContext();
   const { t } = useTranslation("common");
   return (
     <div className="workspace-footer">
       <span className="mono muted">
         {[
-          t("dock.status.mainnet"),
+          t("dock.status.mainnet", net),
           t(`network.state.${n.state}`).toUpperCase(),
           t("dock.status.open", { count: open }),
           saved ? t("dock.status.saveOn") : t("dock.status.saveOff"),

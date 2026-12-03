@@ -11,6 +11,7 @@ import {
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useNetwork } from "./Network";
+import { useNetworkLabelContext } from "./explorer/chain";
 import { DOCS_URL, appById, appHref } from "./ecosystem/apps";
 import { fmtInt, fmtNum } from "./i18n/format";
 
@@ -55,6 +56,7 @@ function QwallaVisual() {
 
 function SwapVisual() {
   const { t } = useTranslation("marketing");
+  const net = useNetworkLabelContext();
   return (
     <div
       className="possibility-visual possibility-swap"
@@ -64,7 +66,7 @@ function SwapVisual() {
       <div className="swap-showcase">
         <div className="swap-showcase-top">
           <span>{t("carousel.swap.title")}</span>
-          <span className="mono muted">{t("carousel.swap.network")}</span>
+          <span className="mono muted">{t("carousel.swap.network", net)}</span>
         </div>
         <div className="swap-showcase-field">
           <div>

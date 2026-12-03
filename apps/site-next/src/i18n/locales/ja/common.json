@@ -309,6 +309,7 @@
     "watermark": "ランチャーでアプリを選ぶと、ワークスペースが復元されます。",
     "status": {
       "mainnet": "メインネット",
+      "mainnet_testnet": "テストネット",
       "open_other": "{{count}} 件表示中",
       "saveOn": "レイアウト自動保存オン",
       "saveOff": "レイアウトを保存できません"
@@ -329,6 +330,7 @@
   "views": {
     "network": {
       "kicker": "ROUGECHAIN メインネット",
+      "kicker_testnet": "ROUGECHAIN テストネット",
       "connected": "API 接続済み",
       "latest": "最新の報告ブロック",
       "validators": "バリデーター",
@@ -420,6 +422,7 @@
       "title": "ネットワークのバリデーター",
       "connected": "ウォレット接続済み · ステーキングアカウント未読み込み",
       "reported": "公開 API による報告 · メインネット",
+      "reported_testnet": "公開 API による報告 · テストネット",
       "nodeDocs": "ノード運用のドキュメント",
       "staking": "ステーキングのアーキテクチャ提案",
       "unavailable": "ステーキングできません"

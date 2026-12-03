@@ -309,6 +309,7 @@
     "watermark": "Choose an app in the launcher to restore your workspace.",
     "status": {
       "mainnet": "MAINNET",
+      "mainnet_testnet": "TESTNET",
       "open_one": "{{count}} OPEN",
       "open_other": "{{count}} OPEN",
       "saveOn": "LAYOUT AUTO-SAVE ON",
@@ -330,6 +331,7 @@
   "views": {
     "network": {
       "kicker": "ROUGECHAIN MAINNET",
+      "kicker_testnet": "ROUGECHAIN TESTNET",
       "connected": "API connected",
       "latest": "LATEST REPORTED BLOCK",
       "validators": "Validators",
@@ -422,6 +424,7 @@
       "title": "Network validators",
       "connected": "Wallet connected · no staking account loaded",
       "reported": "Reported by the public API · mainnet",
+      "reported_testnet": "Reported by the public API · testnet",
       "nodeDocs": "Run a node documentation",
       "staking": "Staking architecture proposal",
       "unavailable": "Stake unavailable"

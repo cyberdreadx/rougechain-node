@@ -11,6 +11,7 @@ import DesignSystem from "./DesignSystem";
 import { NetworkProvider, NetworkControls, DataNote } from "./Network";
 import { WorkspaceBoundary as ExploreBoundary } from "./explore/WorkspaceExperience";
 import MobileExplore from "./explore/CompactWorkspace";
+import { ChainProvider } from "./explorer/chain";
 function wrap(children: React.ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -240,4 +241,30 @@ it("copies exact identifiers and exposes a fallback when clipboard is denied", a
     screen.getByRole("button", { name: "Copy hash exact-demo-hash" }),
   );
   expect(screen.getByText("exact-demo-hash")).toBeInTheDocument();
+});
+
+it("labels the network the page is on (testnet deploys say testnet, not mainnet)", () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Unavailable")));
+  const tree = (network: "mainnet" | "testnet") => (
+    <QueryClientProvider client={client}>
+      <ChainProvider network={network}>
+        <WalletProvider autoRegister={false}>
+          <NetworkProvider>
+            <MemoryRouter>
+              <Home />
+            </MemoryRouter>
+          </NetworkProvider>
+        </WalletProvider>
+      </ChainProvider>
+    </QueryClientProvider>
+  );
+  const { unmount } = render(tree("testnet"));
+  expect(screen.getByText("Explore testnet")).toBeInTheDocument();
+  expect(screen.queryByText("Explore mainnet")).not.toBeInTheDocument();
+  expect(screen.getAllByText("Testnet").length).toBeGreaterThan(0);
+  unmount();
+  render(tree("mainnet"));
+  expect(screen.getByText("Explore mainnet")).toBeInTheDocument();
+  expect(screen.queryByText("Explore testnet")).not.toBeInTheDocument();
 });

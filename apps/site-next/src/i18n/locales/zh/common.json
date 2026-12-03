@@ -309,6 +309,7 @@
     "watermark": "在启动器中选择一个应用以恢复工作区。",
     "status": {
       "mainnet": "MAINNET",
+      "mainnet_testnet": "TESTNET",
       "open_other": "已打开 {{count}} 个",
       "saveOn": "布局自动保存：开",
       "saveOff": "布局存储不可用"
@@ -329,6 +330,7 @@
   "views": {
     "network": {
       "kicker": "ROUGECHAIN MAINNET",
+      "kicker_testnet": "ROUGECHAIN TESTNET",
       "connected": "API 已连接",
       "latest": "最新报告区块",
       "validators": "验证者",
@@ -420,6 +422,7 @@
       "title": "网络验证者",
       "connected": "钱包已连接 · 未加载质押账户",
       "reported": "由公共 API 报告 · Mainnet",
+      "reported_testnet": "由公共 API 报告 · Testnet",
       "nodeDocs": "运行节点文档",
       "staking": "质押架构提案",
       "unavailable": "暂不可质押"

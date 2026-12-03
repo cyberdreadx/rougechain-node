@@ -1,6 +1,7 @@
 {
   "hero": {
     "status": "メインネット",
+    "status_testnet": "テストネット",
     "kicker": "新しい暗号の基盤",
     "title": "ポスト量子を、<br/><grad>ジェネシスから。</grad>",
     "lead": "NIST 標準化ポスト量子暗号を<dbr/>基盤とするプログラマブルなレイヤー1。<dbr/>次の時代は、基盤から始まります。",
@@ -17,6 +18,7 @@
     "programmable": "設計からプログラマブル",
     "seeNetwork": "ネットワークを見る",
     "exploreMainnet": "メインネットを見る",
+    "exploreMainnet_testnet": "テストネットを見る",
     "readOnly": "読み取り専用のネットワークエクスプローラー"
   },
   "technology": {
@@ -207,6 +209,7 @@
       "caption": "画面イメージ · ROUGECHAIN DEX",
       "title": "スワップ",
       "network": "メインネット",
+      "network_testnet": "テストネット",
       "pay": "支払い",
       "receive": "受け取り",
       "route": "ルート",

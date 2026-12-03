@@ -4,6 +4,12 @@ All notable changes to RougeChain.
 
 ---
 
+## Node release 1.6.14: one block import at a time — 2026-11-17
+
+- Fixes a race in which the same block, arriving by broadcast and by sync at the same moment,
+  could be applied twice. No consensus change; the CLI is unchanged.
+- See the [release notes](running-a-node/release-1.6.14.md).
+
 ## Node release 1.6.13: dependency security updates — 2026-11-08
 
 - Updates rustls, rustls-webpki, webpki-roots and tokio to their patched versions, and makes the
