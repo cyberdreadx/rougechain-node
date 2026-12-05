@@ -55,13 +55,16 @@
     "useLocal": "Use my RougeChain Base wallet",
     "useLocalHint": "Your Base address from your recovery phrase — no MetaMask needed. Every transaction asks for your approval.",
     "amountAria": "Amount ({{symbol}})",
-    "feeLine": "Bridge fee: {{fee}}"
+    "feeLine": "Bridge fee: {{fee}}",
+    "receiveAtSolana": "Receive at (Solana address)",
+    "solAddressPlaceholder": "Solana address"
   },
   "info": {
     "depositXrge": "Approve + deposit in two Base wallet transactions. 1:1 conversion.",
     "depositEvm": "Deposit {{asset}} from your Base wallet. {{l1}} arrives on RougeChain automatically, usually in a few minutes. 1:1 conversion.",
     "withdrawBtc": "Submit withdrawal → the BTC relayer sends Bitcoin to your address. Confirmation time depends on the Bitcoin network.",
-    "withdrawEvm": "Submit withdrawal → the relayer releases on Base (typically under 2 minutes)."
+    "withdrawEvm": "Submit withdrawal → the relayer releases on Base (typically under 2 minutes).",
+    "withdrawSol": "Submit withdrawal → the bridge sends SOL to your address, usually within a minute or two."
   },
   "review": {
     "title": "Review",
@@ -83,7 +86,9 @@
     "confirmWithdraw": "Sign and withdraw",
     "networkFeeDeducted": "Bitcoin network fee (deducted)",
     "receiveMinusFee": "{{amount}} BTC − Bitcoin network fee",
-    "feeEstimate": "≈ {{fee}} BTC (max {{max}})"
+    "feeEstimate": "≈ {{fee}} BTC (max {{max}})",
+    "solNetworkFeeDeducted": "Solana network fee (deducted)",
+    "solFeeEstimate": "≈ {{fee}} SOL (max {{max}})"
   },
   "btc": {
     "connectForAddress": "Unlock or connect your RougeChain wallet to get your Bitcoin deposit address.",
@@ -155,7 +160,8 @@
       "refunded": "Refunded",
       "released": "Released",
       "pending": "Pending"
-    }
+    },
+    "viewOnSolanaExplorer": "View on Solana Explorer"
   },
   "steps": {
     "checkingChain": "Checking your Base wallet network…",
@@ -171,7 +177,8 @@
     "signingClaim": "Signing claim…",
     "signingWithdrawal": "Signing withdrawal…",
     "submittingWithdrawal": "Submitting withdrawal…",
-    "approvingToken": "Approving {{symbol}}…"
+    "approvingToken": "Approving {{symbol}}…",
+    "checkingSolana": "Checking the transaction on Solana…"
   },
   "toasts": {
     "claimed": "Claimed! {{token}} minted to your RougeChain wallet.",
@@ -184,7 +191,10 @@
     "withdrawQueuedBtc": "Withdrawal queued — the BTC relayer will send BTC to your Bitcoin address.",
     "withdrawSubmittedXrge": "Withdrawal submitted! The relayer will release XRGE on Base.",
     "withdrawSubmittedEvm": "Withdrawal submitted! The relayer will send {{symbol}} to your Base address.",
-    "depositSentAuto": "Deposit sent. Your {{token}} will be credited automatically, usually in a few minutes — you can leave this page."
+    "depositSentAuto": "Deposit sent. Your {{token}} will be credited automatically, usually in a few minutes — you can leave this page.",
+    "claimedQsol": "Deposit credited. qSOL is in your RougeChain wallet.",
+    "solAlreadyCredited": "Nothing new to credit: this deposit was already credited, or it is below the minimum.",
+    "withdrawQueuedSol": "Withdrawal queued — the bridge will send SOL to your Solana address."
   },
   "errors": {
     "networkNotConfirmed": "Network not confirmed — bridge disabled to protect your funds",
@@ -220,7 +230,11 @@
     "wrongChain": "Your Base wallet is on the wrong network (chain {{actual}}); switch to {{chain}} ({{expected}}) and try again.",
     "rejected": "Request rejected in your wallet",
     "approvalFailedToken": "The {{symbol}} approval failed or timed out on Base",
-    "depositReverted": "The deposit transaction failed on Base, so nothing was deposited. You can try again."
+    "depositReverted": "The deposit transaction failed on Base, so nothing was deposited. You can try again.",
+    "solClaimFailed": "Couldn't check that deposit",
+    "invalidSolSignature": "Enter a valid Solana transaction signature",
+    "invalidSolAddress": "Enter a valid Solana address",
+    "solBelowMinimum": "Minimum qSOL withdrawal is {{min}} SOL (the Solana network fee is deducted from the payout)."
   },
   "approve": {
     "txTitle": "Approve {{chain}} transaction",
@@ -257,5 +271,37 @@
     "mainnet": "mainnet",
     "testnet": "testnet"
   },
-  "unknownChain": "unknown"
+  "unknownChain": "unknown",
+  "sol": {
+    "connectForAddress": "Unlock or connect your RougeChain wallet to get your Solana deposit address.",
+    "received": "Received — {{amount}} qSOL credited",
+    "nowInWallet": "Your qSOL is now in your RougeChain wallet.",
+    "yourDepositAddress": "Your Solana deposit address",
+    "fetchingAddress": "Fetching your deposit address…",
+    "tryAgain": "Try again",
+    "depositQrAlt": "Solana deposit address QR code",
+    "depositAddressLabel": "deposit address",
+    "sendFromAnyWallet": "Send SOL from any wallet or exchange — no memo needed. Your qSOL appears automatically once the transfer is final on Solana (about a minute).",
+    "limitsAria": "Solana deposit limits",
+    "minimumDeposit": "Minimum deposit",
+    "depositFee": "Deposit fee",
+    "onlySol": "Send only SOL, on the Solana network. Other tokens (USDC, other SPL tokens) and deposits under {{min}} SOL are not credited.",
+    "testClusterOnly": "Test network — Solana {{cluster}} only. Do not send real SOL.",
+    "addressWarmingUp": "Setting up your deposit address, try again in a moment.",
+    "addressFetchFailed": "Couldn't fetch a deposit address. Try again.",
+    "watching": "Watching for your deposit…",
+    "check": {
+      "title": "Deposit hasn't arrived?",
+      "intro": "Deposits are credited automatically. If yours has not shown up after a few minutes, paste its Solana transaction signature and the bridge will check it now.",
+      "signatureLabel": "Solana transaction signature",
+      "signaturePlaceholder": "Signature from your wallet or Solana Explorer",
+      "checking": "Checking…",
+      "button": "Check deposit"
+    }
+  },
+  "solWithdraw": {
+    "feeAria": "Solana withdrawal fee",
+    "networkFee": "Solana network fee (estimate)",
+    "feeNote": "The exact network fee of the payout is deducted from the SOL you receive (max {{max}} SOL)."
+  }
 }

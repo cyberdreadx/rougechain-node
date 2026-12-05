@@ -2371,7 +2371,7 @@ impl L1Node {
     ) -> Result<(), String> {
         // Native + bridge tokens are protocol-canonical (no create_token tx) — nobody can claim
         // their metadata, so reject explicitly rather than relying on "no creator found".
-        const RESERVED_SYMBOLS: &[&str] = &["XRGE", "QBTC", "QETH", "QUSDC", "ETH", "USDC"];
+        const RESERVED_SYMBOLS: &[&str] = &["XRGE", "QBTC", "QETH", "QUSDC", "QSOL", "ETH", "USDC", "SOL"];
         if RESERVED_SYMBOLS.contains(&symbol.to_uppercase().as_str()) {
             return Err(format!("'{}' is a reserved token and cannot be claimed", symbol));
         }
@@ -2910,7 +2910,7 @@ impl L1Node {
         total_supply: u64,
         decimals: u8,
     ) -> Result<(TxV1, String), String> {
-        const RESERVED_SYMBOLS: &[&str] = &["XRGE", "QBTC", "QETH", "QUSDC", "ETH", "USDC"];
+        const RESERVED_SYMBOLS: &[&str] = &["XRGE", "QBTC", "QETH", "QUSDC", "QSOL", "ETH", "USDC", "SOL"];
         let symbol_upper = token_symbol.to_uppercase();
         if RESERVED_SYMBOLS.contains(&symbol_upper.as_str()) {
             return Err(format!("'{}' is a reserved token symbol", token_symbol));
@@ -3124,6 +3124,11 @@ impl L1Node {
             let dest = evm_address.trim().to_string();
             let network = crate::bridge_btc::btc_network();
             crate::bridge_btc::validate_btc_address(&dest, &network)?;
+            dest
+        } else if token_sym.eq_ignore_ascii_case("qSOL") {
+            // A Solana address is base58 and case-sensitive: validated and kept verbatim.
+            let dest = evm_address.trim().to_string();
+            crate::bridge_sol::validate_sol_destination(&dest, crate::bridge_sol::sol_custody_address().as_deref())?;
             dest
         } else {
             let evm = evm_address.trim().to_lowercase();
@@ -10948,6 +10953,29 @@ mod bridge_r1_daemon_tests {
     }
 
     #[test]
+    fn qsol_withdrawal_is_recorded_with_its_solana_destination_verbatim() {
+        let (_d, node, store) = node_with_store();
+        let user = pqc_keygen();
+        fund_xrge(&node, &user.public_key_hex, 10.0);
+        fund_token(&node, &user.public_key_hex, "qSOL", 2_000_000);
+        // Base58 is case-sensitive: the destination must reach the payout store unchanged.
+        let dest = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+        let block = prelim_block(&node, vec![withdraw_tx(&user.public_key_hex, "qSOL", 2_000_000, dest, 0.1, 1)]);
+        let results = node.apply_balance_block(&block).unwrap().bridge;
+        assert!(matches!(&results[0], Some(BX::Success(_))));
+        assert_eq!(node.get_token_balance(&user.public_key_hex, "qSOL").unwrap(), 0.0);
+        node.persist_bridge_withdraw_results(&block, &results).unwrap();
+        let pending = store.list_pending().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!((pending[0].token_symbol.as_str(), pending[0].evm_address.as_str(), pending[0].amount_units), ("qSOL", dest, 2_000_000));
+        // A Solana signature is case-sensitive too: stored verbatim, and one payout settles one withdrawal.
+        let sig = "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW";
+        assert!(store.mark_fulfilled_unique_payout_exact(&pending[0].tx_id, sig).unwrap());
+        assert_eq!(store.get(&pending[0].tx_id).unwrap().unwrap().payout_tx_hash.as_deref(), Some(sig));
+        assert!(store.mark_fulfilled_unique_payout_exact("some-other-withdrawal", sig).is_err());
+    }
+
+    #[test]
     fn r1_rejected_bad_state_root_block_leaves_zero_store_side_effects() {
         let (_d, node, store) = node_with_store();
         let proposer = pqc_keygen();
@@ -12143,6 +12171,94 @@ mod peer_sync_tests {
         (src, d1, fresh, d2, p)
     }
     fn digest(n: &L1Node) -> serde_json::Value { let mut d = n.state_digest().unwrap(); d.as_object_mut().unwrap().remove("nonce_db"); d.as_object_mut().unwrap().remove("validators_informational"); d }
+
+    /// What a peer's `/blocks?from_height=&limit=` answers, with the peer's own cap on a page.
+    fn serve(src: &L1Node, from: u64, limit: usize, peer_cap: usize) -> Vec<BlockV1> {
+        src.get_blocks_from(from).unwrap().into_iter().take(limit.min(peer_cap)).collect()
+    }
+    fn run<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(f)
+    }
+
+    /// A node further behind than one page catches up page by page (pages of 10 over 49 blocks).
+    #[test]
+    fn a_node_many_pages_behind_catches_up() {
+        let (src, _d1, fresh, _d2, _p) = source_and_fresh();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let n = run(crate::peer::sync_blocks_paged(&fresh, "src", 10, 20, |from, limit| {
+            asked.borrow_mut().push(from);
+            let page = serve(&src, from, limit, 1000);
+            async move { Ok(page) }
+        })).unwrap();
+        assert_eq!(n, 49);
+        assert_eq!(fresh.tip_height().unwrap(), 49);
+        assert_eq!(digest(&fresh), digest(&src));
+        // every request starts at the node's own tip at that moment: 0, 9, 18, ...
+        assert_eq!(*asked.borrow(), vec![0, 9, 18, 27, 36, 45]);
+        // level with the peer: one request, nothing applied
+        let again = run(crate::peer::sync_blocks_paged(&fresh, "src", 10, 20, |from, limit| { let page = serve(&src, from, limit, 1000); async move { Ok(page) } })).unwrap();
+        assert_eq!(again, 0);
+    }
+
+    /// The same from a node that already holds part of the chain and is more than a page behind —
+    /// the case that never recovered: it used to be sent the peer's NEWEST page, which does not
+    /// connect to its tip.
+    #[test]
+    fn a_node_partly_synced_and_far_behind_catches_up_and_the_old_request_could_not() {
+        let (src, _d1, fresh, _d2, _p) = source_and_fresh();
+        let blocks = src.get_all_blocks().unwrap();
+        apply_peer_blocks(&fresh, "src", blocks[..20].to_vec()).unwrap(); // holds 0..=19, 30 behind
+        // the old request: the newest 10 blocks (40..=49) — refused, nothing changes
+        let newest: Vec<BlockV1> = blocks[blocks.len() - 10..].to_vec();
+        assert!(apply_peer_blocks(&fresh, "src", newest).is_err());
+        assert_eq!(fresh.tip_height().unwrap(), 19);
+        // the new request, same page size
+        let n = run(crate::peer::sync_blocks_paged(&fresh, "src", 10, 20, |from, limit| { let page = serve(&src, from, limit, 1000); async move { Ok(page) } })).unwrap();
+        assert_eq!(n, 30);
+        assert_eq!(digest(&fresh), digest(&src));
+    }
+
+    /// A pass is bounded; the next pass continues from where it stopped.
+    #[test]
+    fn a_sync_pass_is_bounded_and_the_next_one_continues() {
+        let (src, _d1, fresh, _d2, _p) = source_and_fresh();
+        let go = |pages: usize| run(crate::peer::sync_blocks_paged(&fresh, "src", 10, pages, |from, limit| { let page = serve(&src, from, limit, 1000); async move { Ok(page) } })).unwrap();
+        assert_eq!(go(2), 18); // 1..=9, then 10..=18
+        assert_eq!(fresh.tip_height().unwrap(), 18);
+        assert_eq!(go(20), 31);
+        assert_eq!(fresh.tip_height().unwrap(), 49);
+    }
+
+    /// A peer whose block at our tip differs is on another branch: named, not followed, no reset.
+    #[test]
+    fn a_peer_with_a_different_block_at_our_tip_is_not_followed() {
+        let (src, _d1, fresh, _d2, _p) = source_and_fresh();
+        let blocks = src.get_all_blocks().unwrap();
+        apply_peer_blocks(&fresh, "src", blocks[..20].to_vec()).unwrap();
+        let before = digest(&fresh);
+        let err = run(crate::peer::sync_blocks_paged(&fresh, "evil", 10, 20, |from, limit| {
+            let mut page = serve(&src, from, limit, 1000);
+            page[0].hash = "00".repeat(32);
+            async move { Ok(page) }
+        })).unwrap_err();
+        assert!(err.contains("different block at our tip 19"), "{err}");
+        assert_eq!(fresh.tip_height().unwrap(), 19);
+        assert_eq!(digest(&fresh), before);
+    }
+
+    /// A failed request ends the pass with what was imported so far kept.
+    #[test]
+    fn a_failed_request_keeps_the_blocks_already_imported() {
+        let (src, _d1, fresh, _d2, _p) = source_and_fresh();
+        let calls = std::cell::Cell::new(0);
+        let r = run(crate::peer::sync_blocks_paged(&fresh, "src", 10, 20, |from, limit| {
+            calls.set(calls.get() + 1);
+            let page = if calls.get() == 3 { Err("Peer src returned status 502".to_string()) } else { Ok(serve(&src, from, limit, 1000)) };
+            async move { page }
+        }));
+        assert!(r.unwrap_err().contains("502"));
+        assert_eq!(fresh.tip_height().unwrap(), 18);
+    }
 
     #[test]
     fn fresh_random_node_syncs_0_to_49_only_through_verified_import() {

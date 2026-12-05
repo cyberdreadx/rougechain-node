@@ -1,5 +1,5 @@
 /**
- * /bridge — Base ⇄ RougeChain (ETH, USDC, XRGE) and Bitcoin ⇄ qBTC, at parity with apps/web's
+ * /bridge — Base ⇄ RougeChain (ETH, USDC, XRGE), Bitcoin ⇄ qBTC and Solana ⇄ qSOL, at parity with apps/web's
  * Bridge page. Every node call and signature goes through @rougechain/core (see flows.ts).
  */
 import { useCallback, useMemo, useState } from "react";
@@ -28,11 +28,12 @@ import { UnlockForm } from "../wallet/parts";
 import { useBaseAddress } from "../wallet/BaseWallet";
 import { ApprovalDialog } from "./ApprovalDialog";
 import { BtcDepositPanel, ClaimExistingCard, EvmDepositForm, type ChainInfo } from "./DepositPanels";
+import { SolDepositPanel } from "./SolDepositPanel";
 import { InflightDeposits } from "./InflightDeposits";
 import { ActivityCard, PendingWithdrawalsCard } from "./StatusCards";
 import { useBaseConnection, useEvmBalances } from "./useBaseConnection";
 import { WithdrawPanel, type L1Balances } from "./WithdrawPanel";
-import { ASSETS, type BridgeAsset, type BtcNetwork } from "./validate";
+import { ASSETS, externalChainName, type BridgeAsset, type BtcNetwork } from "./validate";
 import "./bridge-app.css";
 
 type Direction = "deposit" | "withdraw";
@@ -49,6 +50,15 @@ async function loadConfigs(): Promise<Configs> {
     getXrgeBridgeConfig().catch(() => ({ enabled: false }) as XrgeBridgeConfig),
   ]);
   return { config, xrge };
+}
+
+/** Bitcoin / Solana bridges the node has configured. They do not depend on the Base bridge. */
+function addressBridges(config: BridgeConfig) {
+  return {
+    btc: !!config.btcCustodyAddress && (config.supportedTokens?.includes("BTC") ?? true),
+    // The node sets solNetwork (and lists SOL) only when its SOL bridge is configured.
+    sol: !!config.solNetwork && (config.supportedTokens?.includes("SOL") ?? false),
+  };
 }
 
 function Heading({ network }: { network: NetworkType }) {
@@ -101,7 +111,9 @@ export default function BridgePage() {
     );
   }
   const { config, xrge } = q.data;
-  if (!config.enabled && !xrge.enabled) {
+  const baseOn = config.enabled || xrge.enabled;
+  const other = addressBridges(config);
+  if (!baseOn && !other.btc && !other.sol) {
     return (
       <Main>
         <Heading network={network} />
@@ -117,6 +129,16 @@ export default function BridgePage() {
       </Main>
     );
   }
+  const expected = expectedBaseChainId(network);
+  // No Base bridge on this node (e.g. testnet): Bitcoin / Solana still work, Base assets are hidden.
+  if (!baseOn) {
+    return (
+      <Main>
+        <Heading network={network} />
+        <BridgeApp key={network} network={network} chainId={expected} config={config} xrge={xrge} baseOn={false} />
+      </Main>
+    );
+  }
   // Fail closed (apps/web): an unrecognized Base chain, or the wrong one for this RougeChain network.
   const detected = config.chainId ?? xrge.chainId;
   if (!isKnownBaseChain(detected)) {
@@ -127,7 +149,6 @@ export default function BridgePage() {
       </Main>
     );
   }
-  const expected = expectedBaseChainId(network);
   if (detected !== expected) {
     return (
       <Main>
@@ -148,12 +169,25 @@ export default function BridgePage() {
   return (
     <Main>
       <Heading network={network} />
-      <BridgeApp key={network} network={network} chainId={detected} config={config} xrge={xrge} />
+      <BridgeApp key={network} network={network} chainId={detected} config={config} xrge={xrge} baseOn />
     </Main>
   );
 }
 
-function BridgeApp({ network, chainId, config, xrge }: { network: NetworkType; chainId: number; config: BridgeConfig; xrge: XrgeBridgeConfig }) {
+function BridgeApp({
+  network,
+  chainId,
+  config,
+  xrge,
+  baseOn,
+}: {
+  network: NetworkType;
+  chainId: number;
+  config: BridgeConfig;
+  xrge: XrgeBridgeConfig;
+  /** The node has a Base bridge (ETH / USDC / XRGE). When false only Bitcoin / Solana are offered. */
+  baseOn: boolean;
+}) {
   const { t } = useTranslation("bridge");
   const w = useWallet();
   const qc = useQueryClient();
@@ -190,7 +224,7 @@ function BridgeApp({ network, chainId, config, xrge }: { network: NetworkType; c
   const balances: L1Balances = useMemo(() => {
     const list = balQ.data;
     const pick = (s: string) => (list ? (list.find((b) => b.symbol === s)?.balance ?? 0) : null);
-    return { XRGE: pick("XRGE"), qETH: pick("qETH"), qUSDC: pick("qUSDC"), qBTC: pick("qBTC") };
+    return { XRGE: pick("XRGE"), qETH: pick("qETH"), qUSDC: pick("qUSDC"), qBTC: pick("qBTC"), qSOL: pick("qSOL") };
   }, [balQ.data]);
 
   const onDone = useCallback(() => {
@@ -199,10 +233,10 @@ function BridgeApp({ network, chainId, config, xrge }: { network: NetworkType; c
     window.setTimeout(() => void qc.invalidateQueries({ queryKey: ["bridge", "balances"] }), 3000);
   }, [qc]);
 
-  // Only offer BTC when the node configured the BTC bridge (apps/web).
-  const btcConfigured = !!config.btcCustodyAddress && (config.supportedTokens?.includes("BTC") ?? true);
-  const visible = ASSETS.filter((a) => a.id !== "BTC" || btcConfigured);
-  const current = visible.some((a) => a.id === asset) ? asset : "ETH";
+  // Offer an asset only when the node has its bridge configured.
+  const other = addressBridges(config);
+  const visible = ASSETS.filter((a) => (a.id === "BTC" ? other.btc : a.id === "SOL" ? other.sol : baseOn));
+  const current = visible.some((a) => a.id === asset) ? asset : (visible[0]?.id ?? "ETH");
 
   const walletGate = !unlocked ? (
     w.status === "locked" ? (
@@ -246,8 +280,8 @@ function BridgeApp({ network, chainId, config, xrge }: { network: NetworkType; c
             </div>
             <span className="form-hint">
               {direction === "deposit"
-                ? `${current === "BTC" ? "Bitcoin" : chain.chainLabel} → RougeChain`
-                : `RougeChain → ${current === "BTC" ? "Bitcoin" : chain.chainLabel}`}
+                ? `${externalChainName(current, chain.chainLabel)} → RougeChain`
+                : `RougeChain → ${externalChainName(current, chain.chainLabel)}`}
             </span>
           </div>
 
@@ -258,6 +292,8 @@ function BridgeApp({ network, chainId, config, xrge }: { network: NetworkType; c
                 {direction === "deposit" ? (
                   current === "BTC" ? (
                     <BtcDepositPanel key={`btc-${network}`} config={config} rougeAddress={rougeAddress} qbtcBalance={balances.qBTC} onDone={onDone} />
+                  ) : current === "SOL" ? (
+                    <SolDepositPanel key={`sol-${network}`} config={config} rougeAddress={rougeAddress} qsolBalance={balances.qSOL} onDone={onDone} />
                   ) : (
                     <EvmDepositForm
                       asset={current}
@@ -277,6 +313,7 @@ function BridgeApp({ network, chainId, config, xrge }: { network: NetworkType; c
                     asset={current}
                     config={config}
                     btcNetwork={btcNetwork}
+                    solNetwork={config.solNetwork}
                     chainLabel={chain.chainLabel}
                     chainId={chainId}
                     networkLabel={chain.networkLabel}
@@ -293,8 +330,8 @@ function BridgeApp({ network, chainId, config, xrge }: { network: NetworkType; c
       </section>
 
       <aside className="bridge-side">
-        {unlocked && wallet && <ClaimExistingCard conn={conn} chain={chain} recipientPubkey={wallet.signingPublicKey} onDone={onDone} />}
-        {w.publicKey && <PendingWithdrawalsCard pubkey={w.publicKey} network={network} btcNetwork={config.btcNetwork} refreshKey={refreshKey} />}
+        {baseOn && unlocked && wallet && <ClaimExistingCard conn={conn} chain={chain} recipientPubkey={wallet.signingPublicKey} onDone={onDone} />}
+        {w.publicKey && <PendingWithdrawalsCard pubkey={w.publicKey} network={network} btcNetwork={config.btcNetwork} solNetwork={config.solNetwork} refreshKey={refreshKey} />}
         {w.publicKey && <ActivityCard pubkey={w.publicKey} network={network} refreshKey={refreshKey} />}
       </aside>
 

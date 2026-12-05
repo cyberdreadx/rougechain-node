@@ -27,14 +27,19 @@
     "relayer:btc": "tsx scripts/btc-bridge-relayer.ts",
     "btc:genkey": "tsx scripts/btc-gen-custody-key.ts",
     "btc:testdeposit": "tsx scripts/btc-testnet-deposit.ts",
-    "btc:genhd": "tsx scripts/btc-genhd.ts"
+    "btc:genhd": "tsx scripts/btc-genhd.ts",
+    "relayer:sol": "tsx scripts/sol-bridge-relayer.ts",
+    "sol:genhd": "tsx scripts/sol-genhd.ts"
   },
   "dependencies": {
     "viem": "^2.46.3",
     "@scure/btc-signer": "^1.8.1",
     "@scure/bip39": "^2.2.0",
     "@noble/post-quantum": "^0.5.4",
-    "@scure/bip32": "^1.7.0"
+    "@scure/bip32": "^1.7.0",
+    "@noble/curves": "^2.0.1",
+    "@noble/hashes": "^2.0.1",
+    "@scure/base": "^1.2.6"
   },
   "devDependencies": {
     "tsx": "^4.23.15",

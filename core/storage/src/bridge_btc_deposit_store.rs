@@ -47,7 +47,13 @@ fn now() -> i64 {
 
 impl BtcDepositStore {
     pub fn new(data_dir: impl AsRef<Path>) -> Result<Self, String> {
-        let path = data_dir.as_ref().join("btc_deposit_addresses.json");
+        Self::new_named(data_dir, "btc_deposit_addresses.json")
+    }
+
+    /// The same store under another file name. The Solana bridge keeps its deposit addresses in
+    /// `sol_deposit_addresses.json` with exactly these semantics (pool, stable assignment).
+    pub fn new_named(data_dir: impl AsRef<Path>, file_name: &str) -> Result<Self, String> {
+        let path = data_dir.as_ref().join(file_name);
         let state = if path.exists() {
             let data = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
             serde_json::from_str(&data).unwrap_or_default()

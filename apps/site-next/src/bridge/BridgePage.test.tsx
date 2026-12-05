@@ -366,6 +366,139 @@ describe("deposit Base → RougeChain", () => {
   });
 });
 
+const SOL_CONFIG = {
+  ...SEPOLIA_CONFIG,
+  supportedTokens: ["ETH", "USDC", "BTC", "SOL"],
+  solNetwork: "devnet",
+  solMinDepositLamports: 1_000_000,
+  solDepositFeeLamports: 10_000,
+  solMinWithdrawLamports: 2_000_000,
+  solMaxNetworkFeeLamports: 100_000,
+};
+const SOL_DEPOSIT = "Cs1x3aV758vYSNNZpvBwtAzhqy8TK5CKUrkYa1HS7kU8";
+const SOL_PAYOUT = "2guuPEeuCwBEUz4DuMPFtSMbZYDQBtCD3sEvZ673CzZ4";
+const SOL_SIG = "3T8mF1Rm2s3N6FgziHPSHZTDNnhint21Sw2NJemWQofy662ej5vfE7otGaw3egX7UZG4sEPRpVMtc4M1S2YRoC46";
+
+describe("Solana", () => {
+  it("is not offered unless the node reports a SOL bridge", async () => {
+    testnet();
+    const w = seedAppsWebWallet();
+    nodeRoutes(w.signingPublicKey);
+    renderBridge();
+    expect(await screen.findByRole("button", { name: "BTC" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "SOL" })).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: /Withdraw/ }));
+    expect(screen.queryByRole("button", { name: "qSOL" })).toBeNull();
+  });
+
+  it("a node with no Base bridge still offers Bitcoin and Solana, and hides the Base assets", async () => {
+    testnet();
+    const w = seedAppsWebWallet();
+    nodeRoutes(
+      w.signingPublicKey,
+      { "POST /bridge/sol/deposit-address": () => ({ success: true, address: SOL_DEPOSIT }), "POST /bridge/btc/deposit-address": () => ({ success: true, address: "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx" }) },
+      { ...SOL_CONFIG, enabled: false, chainId: null, custodyAddress: null },
+      { enabled: false, chainId: null, vaultAddress: null, tokenAddress: null },
+    );
+    renderBridge();
+    expect(await screen.findByRole("button", { name: "SOL" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "BTC" })).toBeInTheDocument();
+    for (const name of ["ETH", "USDC", "XRGE"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByText(/not enabled/i)).toBeNull();
+    // The first available asset is selected, so the panel is usable straight away.
+    expect(screen.getByRole("button", { name: "BTC" })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(screen.getByRole("button", { name: "SOL" }));
+    expect(await screen.findByText(SOL_DEPOSIT)).toBeInTheDocument();
+  });
+
+  it("deposit: shows this wallet's address, limits and the test-network warning; a manual check posts the signature", async () => {
+    testnet();
+    const w = seedAppsWebWallet();
+    const rouge = await pubkeyToAddress(w.signingPublicKey);
+    let claims = 0;
+    const api = nodeRoutes(
+      w.signingPublicKey,
+      {
+        "POST /bridge/sol/deposit-address": () => ({ success: true, address: SOL_DEPOSIT }),
+        "POST /bridge/sol/claim": () => (++claims === 1 ? { success: true, txId: "m1" } : { success: true, txId: null, error: "Deposit already credited, or below the minimum deposit" }),
+      },
+      SOL_CONFIG,
+    );
+    renderBridge();
+    await userEvent.click(await screen.findByRole("button", { name: "SOL" }));
+    expect(screen.getByText("Solana → RougeChain")).toBeInTheDocument();
+    expect(await screen.findByText(SOL_DEPOSIT)).toBeInTheDocument();
+    expect(await screen.findByAltText("Solana deposit address QR code")).toBeInTheDocument();
+    expect(api.posts()[0]).toMatchObject({ path: "/bridge/sol/deposit-address", body: { recipient: rouge } });
+    const limits = screen.getByLabelText("Solana deposit limits");
+    expect(within(limits).getByText("0.001 SOL")).toBeInTheDocument();
+    expect(within(limits).getByText("0.00001 SOL")).toBeInTheDocument();
+    expect(screen.getByText(/deposits under 0.001 SOL are not credited/)).toBeInTheDocument();
+    expect(screen.getByText("Test network — Solana devnet only. Do not send real SOL.")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /Deposit hasn't arrived/ }));
+    await userEvent.type(screen.getByLabelText("Solana transaction signature"), "c".repeat(64));
+    await userEvent.click(screen.getByRole("button", { name: "Check deposit" }));
+    expect(screen.getByText("Enter a valid Solana transaction signature")).toBeInTheDocument();
+    expect(api.posts().some((p) => p.path === "/bridge/sol/claim")).toBe(false);
+    await userEvent.clear(screen.getByLabelText("Solana transaction signature"));
+    await userEvent.type(screen.getByLabelText("Solana transaction signature"), SOL_SIG);
+    await userEvent.click(screen.getByRole("button", { name: "Check deposit" }));
+    expect(await screen.findByText("Deposit credited. qSOL is in your RougeChain wallet.")).toBeInTheDocument();
+    expect(api.posts().at(-1)).toMatchObject({ path: "/bridge/sol/claim", body: { signature: SOL_SIG } });
+    // A second check of the same deposit mints nothing and says so.
+    await userEvent.type(screen.getByLabelText("Solana transaction signature"), SOL_SIG);
+    await userEvent.click(screen.getByRole("button", { name: "Check deposit" }));
+    expect(await screen.findByText(/Nothing new to credit/)).toBeInTheDocument();
+  });
+
+  it("withdraw: minimum, fee, receive ≈, address check, then signs the Solana address verbatim", async () => {
+    testnet();
+    const w = seedAppsWebWallet();
+    const api = nodeRoutes(
+      w.signingPublicKey,
+      {
+        [`GET /balance/${w.signingPublicKey}`]: () => ({ success: true, balance: 100, token_balances: { qSOL: 199_990_000 } }),
+        "POST /bridge/withdraw": () => ({ success: true, txId: "s1" }),
+      },
+      SOL_CONFIG,
+    );
+    renderBridge();
+    await userEvent.click(await screen.findByRole("tab", { name: /Withdraw/ }));
+    await userEvent.click(screen.getByRole("button", { name: "qSOL" }));
+    expect(screen.getByText("RougeChain → Solana")).toBeInTheDocument();
+    expect(await screen.findByText("Balance: 0.19999 qSOL")).toBeInTheDocument();
+    const feeBox = screen.getByLabelText("Solana withdrawal fee");
+    expect(within(feeBox).getByText("0.002 SOL")).toBeInTheDocument();
+    expect(within(feeBox).getByText("≈ 0.000005 SOL")).toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText("Amount (qSOL)"), "0.001");
+    expect(screen.getByRole("alert")).toHaveTextContent("Minimum qSOL withdrawal is 0.002 SOL");
+    expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
+    await userEvent.clear(screen.getByLabelText("Amount (qSOL)"));
+    await userEvent.type(screen.getByLabelText("Amount (qSOL)"), "0.5");
+    expect(screen.getByText("Insufficient qSOL balance")).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText("Amount (qSOL)"));
+    await userEvent.type(screen.getByLabelText("Amount (qSOL)"), "0.05");
+    expect(within(feeBox).getByText("≈ 0.049995 SOL")).toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText("Receive at (Solana address)"), EVM);
+    expect(screen.getByText("Enter a valid Solana address")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
+    await userEvent.clear(screen.getByLabelText("Receive at (Solana address)"));
+    await userEvent.type(screen.getByLabelText("Receive at (Solana address)"), SOL_PAYOUT);
+    await userEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(screen.getByText("≈ 0.049995 SOL · Solana")).toBeInTheDocument();
+    expect(screen.getByText(SOL_PAYOUT)).toBeInTheDocument();
+    expect(screen.getByText(/→ Solana devnet/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Sign and withdraw" }));
+    expect(await screen.findByText(/the bridge will send SOL to your Solana address/)).toBeInTheDocument();
+    const body = api.posts().find((p) => p.path === "/bridge/withdraw")!.body as { payload: Record<string, unknown>; amountUnits: number; evmAddress: string };
+    expect(body).toMatchObject({ amountUnits: 50_000_000, evmAddress: SOL_PAYOUT });
+    expect(body.payload).toMatchObject({ tokenSymbol: "qSOL", amount: 50_000_000, evmAddress: SOL_PAYOUT, fee: 0.1 });
+  });
+});
+
 describe("BTC deposit", () => {
   it("fetches the per-user address, shows a QR, and the OP_RETURN fallback claims by txid", async () => {
     testnet();

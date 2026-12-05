@@ -40,6 +40,13 @@ btc-bridge-relayer.env
 btc-bridge-relayer.env.*
 !btc-bridge-relayer.env.example
 .btc-relayer-state.json
+# Solana bridge relayer env (holds the seed phrase) + its runtime state
+sol-bridge-relayer.env
+sol-bridge-relayer.env.*
+!sol-bridge-relayer.env.example
+.sol-relayer-state.json
+.sol-relayer-state.json.tmp
+.sol-bridge-test-wallet.json
 *.env.bak*
 
 # Bridge relayer runtime state (local, regenerated)

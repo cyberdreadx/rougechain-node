@@ -165,3 +165,79 @@ against an old daemon would have its `sats − fee` payouts refused at fulfilmen
 #### Emergency stop
 `QV_BRIDGE_BTC_CUSTODY` unset disables new deposits; `QV_BRIDGE_WITHDRAW_PAUSED=true` on the daemon
 halts all withdrawals (shared kill switch); stop the relayer process to halt payouts.
+
+## SOL ⇄ qSOL relayer (operator notes)
+
+The Solana bridge follows the BTC bridge's pattern, not the EVM one: **there is no on-chain
+program**. Each user gets their own deposit address; the daemon only watches; a relayer holds the
+keys and pays withdrawals. 1 qSOL unit = 1 lamport (9 decimals).
+
+### How it works
+
+- **Deposit.** `POST /api/bridge/sol/deposit-address {recipient}` returns the user's address (stable
+  per recipient). They send SOL to it from any wallet or exchange. The daemon credits the address's
+  net lamport gain in each **finalized**, successful transaction, only when **two RPC providers
+  agree** on it, and mints `deposit − QV_BRIDGE_SOL_DEPOSIT_FEE_LAMPORTS` qSOL. Deposits below
+  `QV_BRIDGE_SOL_MIN_DEPOSIT_LAMPORTS` are ignored (each credit is a chain transaction).
+  `POST /api/bridge/sol/claim {signature}` credits a deposit the periodic scan missed; it is
+  permissionless and can only credit the recipient bound to the address that was paid.
+- **Sweep.** The relayer moves each deposit out of its address (the address pays its own 5 000
+  lamport fee — that is what the deposit fee covers, so the bridge stays fully backed).
+- **Withdraw.** The user burns qSOL via `POST /api/bridge/withdraw` (`tokenSymbol: "qSOL"`,
+  `evmAddress` = the Solana destination, kept verbatim — base58 is case-sensitive). The relayer pays
+  `lamports − network fee` from custody with the **withdrawal id in a Memo instruction**, waits for
+  finality, and calls `DELETE /api/bridge/sol/withdrawals/:txId {solSignature}`. The daemon
+  re-verifies on Solana: finalized, succeeded, signed by custody, custody's balance fell, the memo
+  names this withdrawal, and the destination gained the owed amount (or owed − that transaction's
+  own fee, fee ≤ cap).
+
+### Daemon env
+| Var | Meaning |
+|---|---|
+| `QV_BRIDGE_SOL_CUSTODY` | Custody address payouts come from (the relayer prints it). Unset/invalid = Solana bridge disabled. |
+| `QV_BRIDGE_SOL_NETWORK` | `mainnet` (default), `devnet` or `testnet`. |
+| `QV_SOL_RPC_PRIMARY` / `QV_SOL_RPC_SECONDARY` | The two RPC providers. Mainnet has public defaults; **devnet/testnet have no default second provider** — set one, or deposits are not credited. |
+| `QV_SOL_ALLOW_SINGLE_PROVIDER` | `true` to credit on the primary alone (default false = safer; rehearsals only). |
+| `QV_BRIDGE_SOL_MIN_DEPOSIT_LAMPORTS` | Smallest deposit credited (default 1000000 = 0.001 SOL). |
+| `QV_BRIDGE_SOL_DEPOSIT_FEE_LAMPORTS` | Flat fee kept from each deposit (default 10000). |
+| `QV_BRIDGE_SOL_MIN_WITHDRAW_LAMPORTS` | Minimum qSOL withdrawal, rejected before any burn (default 2000000 = 0.002 SOL). |
+| `QV_BRIDGE_SOL_MAX_NETWORK_FEE_LAMPORTS` | Largest network fee a payout may deduct (default 100000). |
+| `BRIDGE_RELAYER_SECRET` | Shared secret for the relayer routes. |
+
+### Relayer
+`npm run sol:genhd` (in your own terminal) creates the seed phrase. Copy
+`sol-bridge-relayer.env.example` → `sol-bridge-relayer.env`, fill in `BRIDGE_SOL_HD_MNEMONIC` and
+`BRIDGE_RELAYER_SECRET`, then `npm run relayer:sol`. It prints the custody address — set the
+daemon's `QV_BRIDGE_SOL_CUSTODY` to exactly that.
+
+**Custody is a hot float, not the vault.** Set `SOL_COLD_ADDRESS` to a multisig (Squads) or
+hardware-wallet address: deposits fill custody to `SOL_HOT_FLOAT_TARGET_LAMPORTS` and everything
+beyond goes to cold; custody is trimmed back when it exceeds `SOL_HOT_FLOAT_MAX_LAMPORTS`. A stolen
+relayer key can then take the float and the unswept deposits, not the bridge's backing. Refilling
+the float from cold is a manual, multisig action; the relayer alerts when custody cannot cover a
+pending withdrawal.
+
+**Limits.** `SOL_MAX_WITHDRAW_LAMPORTS` per payout and `SOL_DAILY_LIMIT_LAMPORTS` per rolling 24 h.
+These live in the relayer (there is no contract to enforce them), so they bound bugs and bad
+requests, not a stolen key — the float size is what bounds a stolen key.
+
+**No double payment.** A payout is signed once and saved to `.sol-relayer-state.json` before it is
+sent; only those bytes are ever re-sent. A new payout is built only after the saved one's blockhash
+has expired on the finalized chain (plus a margin) **and** custody's history holds no
+custody-paid transaction with that withdrawal's memo. If the state file is lost, the memo search
+finds existing payouts. If it is unreadable, the relayer refuses to start.
+
+### Go-live checklist
+1. **Devnet first**, against a testnet node: `QV_BRIDGE_SOL_NETWORK=devnet` on both, a second RPC
+   provider (or `QV_SOL_ALLOW_SINGLE_PROVIDER=true`) on the daemon. Run deposit → mint → withdraw →
+   payout → fulfilled, first in dry-run, then `SOL_RELAYER_LIVE=true`.
+2. Mainnet: use your own RPC provider for both the daemon and the relayer (public endpoints are
+   rate-limited and the deposit watcher polls every assigned address).
+3. Set the cold address, float and limits. Run the relayer as a singleton with a persistent
+   `BRIDGE_DATA_DIR`.
+4. The proxy must expose `/api/bridge/sol/deposit-address` and `/api/bridge/sol/claim` to users;
+   `/deposit-pool`, `/deposit-addresses` and the `DELETE` are relayer-secret gated.
+
+### Emergency stop
+Unset `QV_BRIDGE_SOL_CUSTODY` to stop crediting deposits and admitting qSOL withdrawals;
+`QV_BRIDGE_WITHDRAW_PAUSED=true` halts all withdrawals; stop the relayer to halt payouts and sweeps.

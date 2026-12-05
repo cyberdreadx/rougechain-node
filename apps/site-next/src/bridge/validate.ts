@@ -7,6 +7,7 @@
  *   USDC    USDC units (6 dp)                   qUSDC units (6 dp)
  *   XRGE    wei = whole XRGE × 1e18             whole XRGE          — node reads a u64
  *   BTC     (sent from any Bitcoin wallet)      qBTC sats (8 dp)
+ *   SOL     (sent from any Solana wallet)       qSOL lamports (9 dp)
  *
  * Where apps/web silently rounds (Math.round / Math.floor on a float), this refuses instead, so
  * the user never bridges a different amount than the one they reviewed.
@@ -14,8 +15,17 @@
 import { toBaseUnits, checkBaseAddress } from "@rougechain/core/base-wallet";
 import i18n from "../i18n";
 
-export type BridgeAsset = "ETH" | "USDC" | "XRGE" | "BTC";
+export type BridgeAsset = "ETH" | "USDC" | "XRGE" | "BTC" | "SOL";
 export type BtcNetwork = "mainnet" | "testnet";
+export type SolNetwork = "mainnet" | "devnet" | "testnet";
+/** Assets deposited by sending to an address from any wallet, and paid out by a relayer. */
+export function isAddressAsset(asset: BridgeAsset): asset is "BTC" | "SOL" {
+  return asset === "BTC" || asset === "SOL";
+}
+/** Name of the external chain an asset lives on (Base's label comes from the bridge config). */
+export function externalChainName(asset: BridgeAsset, baseLabel: string): string {
+  return asset === "BTC" ? "Bitcoin" : asset === "SOL" ? "Solana" : baseLabel;
+}
 
 export interface AssetDef {
   id: BridgeAsset;
@@ -32,6 +42,7 @@ export const ASSETS: AssetDef[] = [
   { id: "USDC", label: "USDC", l1Label: "qUSDC", decimals: 6 },
   { id: "XRGE", label: "XRGE", l1Label: "XRGE", decimals: 0 },
   { id: "BTC", label: "BTC", l1Label: "qBTC", decimals: 8 },
+  { id: "SOL", label: "SOL", l1Label: "qSOL", decimals: 9 },
 ];
 
 export function assetDef(id: BridgeAsset): AssetDef {
@@ -77,7 +88,7 @@ export interface DepositAmount {
 
 /** Deposit amount (Base → RougeChain) for ETH / USDC / XRGE. */
 export function parseDepositAmount(asset: BridgeAsset, input: string): Parsed<DepositAmount> {
-  if (asset === "BTC") return { ok: false, error: i18n.t("bridge:errors.invalidAmount") };
+  if (isAddressAsset(asset)) return { ok: false, error: i18n.t("bridge:errors.invalidAmount") };
   const r = units(input, assetDef(asset));
   if (!r.ok) return r;
   if (asset === "ETH") return { ok: true, value: { baseUnits: r.value * WEI_PER_QETH_UNIT, l1Units: r.value } };
@@ -167,6 +178,43 @@ export function parseBtcAddress(input: string, network: BtcNetwork): Parsed<stri
   if (s.toLowerCase().startsWith(`${hrp}1`)) return isValidSegwit(s, hrp) ? { ok: true, value: s } : bad;
   const legacy = network === "mainnet" ? /^[13][1-9A-HJ-NP-Za-km-z]{25,34}$/ : /^[mn2][1-9A-HJ-NP-Za-km-z]{25,34}$/;
   return legacy.test(s) ? { ok: true, value: s } : bad;
+}
+
+const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+/** Byte length a base58 string decodes to, or null when it has a character outside the alphabet. */
+function base58ByteLength(s: string): number | null {
+  if (!s) return null;
+  let n = 0n;
+  for (const c of s) {
+    const i = BASE58.indexOf(c);
+    if (i < 0) return null;
+    n = n * 58n + BigInt(i);
+  }
+  let bytes = 0;
+  for (; n > 0n; n >>= 8n) bytes++;
+  for (const c of s) {
+    if (c !== "1") break;
+    bytes++; // each leading '1' is a leading zero byte
+  }
+  return bytes;
+}
+
+/**
+ * Solana payout address: base58 of exactly 32 bytes. Solana addresses have no checksum and are
+ * case-sensitive, so this cannot catch every typo — the review step shows it in full. Sent
+ * verbatim (never 0x-prefixed, never case-folded).
+ */
+export function parseSolAddress(input: string): Parsed<string> {
+  const s = input.trim();
+  if (s.length >= 32 && s.length <= 44 && base58ByteLength(s) === 32) return { ok: true, value: s };
+  return { ok: false, error: i18n.t("bridge:errors.invalidSolAddress") };
+}
+
+/** A Solana transaction signature: base58 of exactly 64 bytes. */
+export function normalizeSolSignature(input: string): string | null {
+  const s = input.trim();
+  return s.length >= 64 && s.length <= 90 && base58ByteLength(s) === 64 ? s : null;
 }
 
 /** A Base transaction hash (claim an existing deposit): 0x + 64 hex. */

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownLeft, ArrowUpRight, ExternalLink } from "lucide-react";
 import { EmptyState } from "@rougechain/ui";
-import { getBridgeHistory, getMempoolTxUrl, getPendingWithdrawals, type PendingWithdrawal } from "@rougechain/core/bridge";
+import { getBridgeHistory, getMempoolTxUrl, getPendingWithdrawals, getSolanaTxUrl, type PendingWithdrawal, type SolNetwork } from "@rougechain/core/bridge";
 import { l1TokenDecimals } from "@rougechain/core/token-decimals";
 import { formatUnits } from "./validate";
 import { fmtRelative } from "../i18n/format";
@@ -34,7 +34,19 @@ function statusStyle(status: PendingWithdrawal["status"]): { label: "retrying" |
 }
 
 /** In-flight withdrawals owned by this key (GET /bridge/withdrawals + /bridge/xrge/withdrawals), polled every 15 s. */
-export function PendingWithdrawalsCard({ pubkey, network, btcNetwork, refreshKey }: { pubkey: string; network: string; btcNetwork?: "mainnet" | "testnet"; refreshKey: number }) {
+export function PendingWithdrawalsCard({
+  pubkey,
+  network,
+  btcNetwork,
+  solNetwork,
+  refreshKey,
+}: {
+  pubkey: string;
+  network: string;
+  btcNetwork?: "mainnet" | "testnet";
+  solNetwork?: SolNetwork;
+  refreshKey: number;
+}) {
   const { t } = useTranslation("bridge");
   const q = useQuery({
     queryKey: ["bridge", "pending", network, pubkey, refreshKey],
@@ -72,6 +84,11 @@ export function PendingWithdrawalsCard({ pubkey, network, btcNetwork, refreshKey
                   {w.tokenSymbol === "qBTC" && w.status === "fulfilled" && w.payoutTxid && (
                     <a className="inline-link" href={getMempoolTxUrl(w.payoutTxid, btcNetwork)} target="_blank" rel="noopener noreferrer">
                       {t("pending.viewOnMempool")} <ExternalLink size={11} aria-hidden="true" />
+                    </a>
+                  )}
+                  {w.tokenSymbol === "qSOL" && w.status === "fulfilled" && w.payoutTxid && (
+                    <a className="inline-link" href={getSolanaTxUrl(w.payoutTxid, solNetwork)} target="_blank" rel="noopener noreferrer">
+                      {t("pending.viewOnSolanaExplorer")} <ExternalLink size={11} aria-hidden="true" />
                     </a>
                   )}
                 </div>

@@ -120,15 +120,16 @@ use BridgeWithdrawFailure::*;
 /// ignored `token_symbol` and always released native ETH). Comparisons are
 /// case-insensitive, consistent with the daemon's `is_xrge_withdrawal` /
 /// `is_btc_withdrawal`.
-///   XRGE → Xrge · qETH → Eth · qUSDC → Usdc · qBTC → Btc · anything else → Unsupported
+///   XRGE → Xrge · qETH → Eth · qUSDC → Usdc · qBTC → Btc · qSOL → Sol · anything else → Unsupported
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PayoutRoute { Xrge, Eth, Usdc, Btc, Unsupported }
+pub enum PayoutRoute { Xrge, Eth, Usdc, Btc, Sol, Unsupported }
 pub fn payout_route(canonical_token: &str) -> PayoutRoute {
     let t = canonical_token.trim();
     if t.eq_ignore_ascii_case("XRGE") { PayoutRoute::Xrge }
     else if t.eq_ignore_ascii_case("qETH") { PayoutRoute::Eth }
     else if t.eq_ignore_ascii_case("qUSDC") { PayoutRoute::Usdc }
     else if t.eq_ignore_ascii_case("qBTC") { PayoutRoute::Btc }
+    else if t.eq_ignore_ascii_case("qSOL") { PayoutRoute::Sol }
     else { PayoutRoute::Unsupported }
 }
 
@@ -280,6 +281,7 @@ pub fn canonical_symbol(route: PayoutRoute) -> Option<&'static str> {
         PayoutRoute::Eth => Some("qETH"),
         PayoutRoute::Usdc => Some("qUSDC"),
         PayoutRoute::Btc => Some("qBTC"),
+        PayoutRoute::Sol => Some("qSOL"),
         PayoutRoute::Unsupported => None,
     }
 }
@@ -565,6 +567,10 @@ mod tests {
         assert_eq!(payout_route("qUSDC"), PayoutRoute::Usdc);
         assert_eq!(payout_route("qusdc"), PayoutRoute::Usdc);
         assert_eq!(payout_route("qBTC"), PayoutRoute::Btc);
+        assert_eq!(payout_route("qSOL"), PayoutRoute::Sol);
+        assert_eq!(payout_route("qsol"), PayoutRoute::Sol);
+        assert_eq!(payout_route("SOL"), PayoutRoute::Unsupported);
+        assert_eq!(canonical_symbol(PayoutRoute::Sol), Some("qSOL"));
         assert_eq!(payout_route("3EYE"), PayoutRoute::Unsupported);
         assert_eq!(payout_route("qDAI"), PayoutRoute::Unsupported);
         assert_eq!(payout_route(""), PayoutRoute::Unsupported);

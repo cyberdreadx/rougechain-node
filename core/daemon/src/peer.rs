@@ -236,15 +236,53 @@ pub fn apply_peer_blocks(node: &L1Node, peer_url: &str, mut peer_blocks: Vec<Blo
     Ok(synced_count)
 }
 
-async fn sync_from_peer(peer_url: &str, node: &L1Node) -> Result<u64, String> {
-    // Fetch peer's blocks. For fresh nodes (tip 0) request from height 0 so the peer's block 0
-    // is checked against our seeded genesis.
-    let our_height = node.get_tip_height().unwrap_or(0);
-    let url = if our_height == 0 {
-        format!("{}/blocks?from_height=0&limit=1000", peer_url)
-    } else {
-        format!("{}/blocks?limit=1000", peer_url)
-    };
+/// Blocks asked for in one request. The peer's `/blocks?from_height=` route serves at most 1000.
+const SYNC_PAGE_BLOCKS: usize = 1000;
+/// Requests per sync pass and peer. The next pass (seconds later) continues where this one stopped.
+const MAX_SYNC_PAGES_PER_PASS: usize = 20;
+
+/// Catch up with a peer page by page, each page starting AT our own tip.
+///
+/// Before this, a node above height 0 asked for the peer's newest blocks with no starting height
+/// (the peer serves at most 100 that way). A node more than 100 blocks behind then received blocks
+/// that did not connect to its tip, refused them, and repeated that forever; a fresh node got the
+/// first 1000 blocks and then hit the same wall.
+///
+/// `fetch(from_height, limit)` returns the peer's blocks from `from_height` upward, oldest first,
+/// at most `limit`. Asking from our tip (not tip + 1) makes the peer show the block we already
+/// hold: at height 0 that is the genesis check in [`apply_peer_blocks`], above it a peer on
+/// another branch is named as such instead of failing on its next block. Every block still goes
+/// through the full verified import; nothing is reset.
+pub(crate) async fn sync_blocks_paged<F, Fut>(node: &L1Node, peer_url: &str, page_blocks: usize, max_pages: usize, mut fetch: F) -> Result<u64, String>
+where
+    F: FnMut(u64, usize) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<BlockV1>, String>>,
+{
+    let mut total = 0u64;
+    for _ in 0..max_pages {
+        let tip = node.get_tip_height()?;
+        let page = fetch(tip, page_blocks).await?;
+        let received = page.len();
+        if tip > 0 {
+            if let Some(theirs) = page.iter().find(|b| b.header.height == tip) {
+                let ours = node.get_block(tip)?.ok_or_else(|| format!("local block {} missing", tip))?;
+                if theirs.hash != ours.hash {
+                    return Err(format!("Peer {} has a different block at our tip {} — not following it (local chain kept intact)", peer_url, tip));
+                }
+            }
+        }
+        let applied = apply_peer_blocks(node, peer_url, page)?;
+        total += applied;
+        // A short page is the peer's last one; a page that added nothing means we are level.
+        if applied == 0 || received < page_blocks {
+            break;
+        }
+    }
+    Ok(total)
+}
+
+async fn fetch_blocks_from(peer_url: &str, from_height: u64, limit: usize) -> Result<Vec<BlockV1>, String> {
+    let url = format!("{}/blocks?from_height={}&limit={}", peer_url, from_height, limit);
     let response = reqwest::get(&url)
         .await
         .map_err(|e| format!("Failed to fetch from {}: {}", peer_url, e))?;
@@ -258,16 +296,18 @@ async fn sync_from_peer(peer_url: &str, node: &L1Node) -> Result<u64, String> {
     let blocks = data.get("blocks")
         .and_then(|b| b.as_array())
         .ok_or_else(|| "Invalid response format".to_string())?;
-    if blocks.is_empty() {
-        return Ok(0);
-    }
-    let mut peer_blocks: Vec<BlockV1> = Vec::new();
+    let mut peer_blocks: Vec<BlockV1> = Vec::with_capacity(blocks.len());
     for block_json in blocks {
         let block: BlockV1 = serde_json::from_value(block_json.clone())
             .map_err(|e| format!("Failed to parse block: {}", e))?;
         peer_blocks.push(block);
     }
-    let applied = apply_peer_blocks(node, peer_url, peer_blocks)?;
+    Ok(peer_blocks)
+}
+
+async fn sync_from_peer(peer_url: &str, node: &L1Node) -> Result<u64, String> {
+    let applied = sync_blocks_paged(node, peer_url, SYNC_PAGE_BLOCKS, MAX_SYNC_PAGES_PER_PASS,
+        |from_height, limit| fetch_blocks_from(peer_url, from_height, limit)).await?;
     pull_finality_from_peer(peer_url, node).await;
     Ok(applied)
 }

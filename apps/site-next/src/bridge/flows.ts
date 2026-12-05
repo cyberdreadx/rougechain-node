@@ -22,6 +22,7 @@ import {
   bridgeWithdrawXrge,
   claimBridgeDeposit,
   claimBtcBridgeDeposit,
+  claimSolBridgeDeposit,
   claimXrgeBridgeDeposit,
   type BridgeWithdrawResult,
 } from "@rougechain/core/bridge";
@@ -65,7 +66,7 @@ const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 export const CLAIM_ATTEMPTS = 30;
 export const CLAIM_INTERVAL_MS = 6000;
 
-export const L1_SYMBOL: Record<BridgeAsset, string> = { ETH: "qETH", USDC: "qUSDC", XRGE: "XRGE", BTC: "qBTC" };
+export const L1_SYMBOL: Record<BridgeAsset, string> = { ETH: "qETH", USDC: "qUSDC", XRGE: "XRGE", BTC: "qBTC", SOL: "qSOL" };
 
 /** User-facing message for a wallet / network error (EIP-1193 4001 = user rejected). */
 export function errorMessage(e: unknown, fallback: string): string {
@@ -278,6 +279,19 @@ export async function claimBtcDeposit(p: { txid: string; rougeAddress: string },
   return { kind: "pending", message: `${i18n.t("bridge:toasts.btcNotConfirmedYet")}${last ? ` (${last})` : ` (${i18n.t("bridge:errors.bitcoinTimeout")})`}` };
 }
 
+/**
+ * Ask the node to credit a SOL deposit now, by its Solana signature. Normally the node's watcher
+ * credits deposits by itself; this is for one it has not picked up. Safe to repeat.
+ */
+export async function claimSolDeposit(p: { signature: string }, ctx: FlowCtx = {}): Promise<FlowOutcome> {
+  ctx.onStep?.(i18n.t("bridge:steps.checkingSolana"));
+  const claim = await claimSolBridgeDeposit(p.signature);
+  if (claim.success && claim.txId) return { kind: "success", message: i18n.t("bridge:toasts.claimedQsol") };
+  // success without a txId: the node knows this deposit and has nothing new to mint.
+  if (claim.success) return { kind: "pending", message: i18n.t("bridge:toasts.solAlreadyCredited") };
+  throw new Error(claim.error || i18n.t("bridge:errors.solClaimFailed"));
+}
+
 export interface WithdrawWallet {
   publicKey: string;
   /** Empty / absent for an extension wallet (signs through window.rougechain). */
@@ -286,11 +300,11 @@ export interface WithdrawWallet {
 
 /**
  * Sign a bridge_withdraw intent exactly as apps/web: core's createSignedBridgeWithdraw with the
- * local key, else the same payload through the extension. qBTC carries a Bitcoin address in
- * `evmAddress`, signed verbatim (never 0x-prefixed).
+ * local key, else the same payload through the extension. qBTC / qSOL carry a Bitcoin / Solana
+ * address in `evmAddress`, signed verbatim (never 0x-prefixed).
  */
 export async function signBridgeWithdraw(wallet: WithdrawWallet, amountUnits: number, destination: string, tokenSymbol: string): Promise<SignedTransaction> {
-  const isBtc = tokenSymbol === "qBTC";
+  const isBtc = tokenSymbol === "qBTC" || tokenSymbol === "qSOL";
   if (wallet.privateKey) {
     await verifyNodeChainId(); // once per session: the node must be on the selected network
     return createSignedBridgeWithdraw(wallet.publicKey, wallet.privateKey, amountUnits, destination, tokenSymbol, BRIDGE_FEE_XRGE, !isBtc);
@@ -308,7 +322,7 @@ export async function signBridgeWithdraw(wallet: WithdrawWallet, amountUnits: nu
   return signViaExtension(payload, wallet.publicKey);
 }
 
-/** RougeChain → Base (XRGE / qETH / qUSDC) or → Bitcoin (qBTC) withdrawal (apps/web handleWithdraw). */
+/** RougeChain → Base (XRGE / qETH / qUSDC), → Bitcoin (qBTC) or → Solana (qSOL) withdrawal. */
 export async function withdrawFromRougeChain(
   p: { asset: BridgeAsset; amountUnits: number; destination: string; wallet: WithdrawWallet },
   ctx: FlowCtx = {},
@@ -326,6 +340,6 @@ export async function withdrawFromRougeChain(
   }
   if (!result.success) throw new Error(result.error || i18n.t("bridge:errors.withdrawFailed"));
   const message =
-    p.asset === "BTC" ? i18n.t("bridge:toasts.withdrawQueuedBtc") : p.asset === "XRGE" ? i18n.t("bridge:toasts.withdrawSubmittedXrge") : i18n.t("bridge:toasts.withdrawSubmittedEvm", { symbol: p.asset });
+    p.asset === "BTC" ? i18n.t("bridge:toasts.withdrawQueuedBtc") : p.asset === "SOL" ? i18n.t("bridge:toasts.withdrawQueuedSol") : p.asset === "XRGE" ? i18n.t("bridge:toasts.withdrawSubmittedXrge") : i18n.t("bridge:toasts.withdrawSubmittedEvm", { symbol: p.asset });
   return { kind: "success", message, txId: result.txId };
 }

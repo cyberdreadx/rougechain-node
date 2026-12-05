@@ -58,6 +58,7 @@ export function l1TokenDecimals(symbol?: string): number {
   const key = (symbol || "").toUpperCase();
   if (key in tokenDecimalsCache) return tokenDecimalsCache[key];
   if (key === "QBTC") return 8;
+  if (key === "QSOL") return 9; // 1 unit = 1 lamport
   if (key === "QUSDC" || key === "QETH") return 6;
   return 0;
 }
@@ -75,6 +76,12 @@ export function formatTokenAmount(amount: number, symbol?: string): string {
     const human = amount / 1e8;
     if (human >= 1) return human.toLocaleString(undefined, { maximumFractionDigits: 8 });
     return human > 0 ? trimFixed(human, 8) : "0";
+  }
+  if (symbol === "qSOL") {
+    // qSOL is 9 decimals: 1 unit = 1 lamport.
+    const human = amount / 1e9;
+    if (human >= 1) return human.toLocaleString(undefined, { maximumFractionDigits: 9 });
+    return human > 0 ? trimFixed(human, 9) : "0";
   }
   if (symbol === "qUSDC") {
     const human = amount / 1_000_000;

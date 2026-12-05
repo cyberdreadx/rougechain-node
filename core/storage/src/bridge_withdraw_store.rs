@@ -232,6 +232,36 @@ impl BridgeWithdrawStore {
         Ok(changed)
     }
 
+    /// `mark_fulfilled_unique_payout` for payout references that are CASE-SENSITIVE (a Solana
+    /// signature is base58): the reference is stored verbatim and compared exactly.
+    pub fn mark_fulfilled_unique_payout_exact(&self, tx_id: &str, payout_ref: &str) -> Result<bool, String> {
+        let payout = payout_ref.trim().to_string();
+        if payout.is_empty() {
+            return Err("empty payout reference".to_string());
+        }
+        let changed = {
+            let mut pending = self.pending.write().map_err(|_| "lock")?;
+            if let Some(other) = pending.iter().find(|w| {
+                w.tx_id != tx_id && w.payout_tx_hash.as_deref().map(|h| h.trim() == payout).unwrap_or(false)
+            }) {
+                return Err(format!("payout {} already settled withdrawal {}", payout, other.tx_id));
+            }
+            match pending.iter_mut().find(|w| w.tx_id == tx_id) {
+                Some(w) if !matches!(w.status, WithdrawalStatus::Fulfilled | WithdrawalStatus::Refunded) => {
+                    w.status = WithdrawalStatus::Fulfilled;
+                    w.payout_tx_hash = Some(payout.clone());
+                    w.updated_at = chrono::Utc::now().timestamp_millis();
+                    true
+                }
+                _ => false,
+            }
+        };
+        if changed {
+            self.persist()?;
+        }
+        Ok(changed)
+    }
+
     /// Remove a non-terminal withdrawal (refund rollback of a pending/failed row).
     /// A Fulfilled row is NEVER deleted — it holds the audited payout tx hash, so erasing it
     /// would destroy the proof a withdrawal was paid. Callers that hit a fulfilled tx_id get

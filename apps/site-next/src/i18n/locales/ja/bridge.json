@@ -55,13 +55,16 @@
     "useLocal": "RougeChainのBaseウォレットを使う",
     "useLocalHint": "リカバリーフレーズから導出したBaseアドレスを使用します。MetaMaskは不要です。すべてのトランザクションで承認を求めます。",
     "amountAria": "金額（{{symbol}}）",
-    "feeLine": "ブリッジ手数料：{{fee}}"
+    "feeLine": "ブリッジ手数料：{{fee}}",
+    "receiveAtSolana": "受取先（Solana アドレス）",
+    "solAddressPlaceholder": "Solana アドレス"
   },
   "info": {
     "depositXrge": "Baseウォレットで承認と入金の2件のトランザクションを行います。1:1で変換されます。",
     "depositEvm": "Baseウォレットから{{asset}}を入金します。{{l1}}は自動的にRougeChainに届きます（通常は数分）。1:1で変換されます。",
     "withdrawBtc": "出金を送信 → BTCリレイヤーがお客様のアドレスへBitcoinを送金します。確認時間はBitcoinネットワークの状況によります。",
-    "withdrawEvm": "出金を送信 → リレイヤーがBase上でリリースします（通常2分未満）。"
+    "withdrawEvm": "出金を送信 → リレイヤーがBase上でリリースします（通常2分未満）。",
+    "withdrawSol": "出金を送信 → ブリッジがあなたのアドレスに SOL を送ります。通常 1～2 分で完了します。"
   },
   "review": {
     "title": "確認",
@@ -83,7 +86,9 @@
     "confirmWithdraw": "署名して出金",
     "networkFeeDeducted": "Bitcoinネットワーク手数料（差し引き）",
     "receiveMinusFee": "{{amount}} BTC − Bitcoinネットワーク手数料",
-    "feeEstimate": "≈ {{fee}} BTC（最大 {{max}}）"
+    "feeEstimate": "≈ {{fee}} BTC（最大 {{max}}）",
+    "solNetworkFeeDeducted": "Solana ネットワーク手数料（差し引き）",
+    "solFeeEstimate": "≈ {{fee}} SOL（最大 {{max}}）"
   },
   "btc": {
     "connectForAddress": "RougeChainウォレットのロックを解除または接続すると、Bitcoin入金アドレスを取得できます。",
@@ -154,7 +159,8 @@
       "refunded": "返金済み",
       "released": "リリース済み",
       "pending": "保留中"
-    }
+    },
+    "viewOnSolanaExplorer": "Solana Explorer で表示"
   },
   "steps": {
     "checkingChain": "Baseウォレットのネットワークを確認中…",
@@ -170,7 +176,8 @@
     "signingClaim": "受け取りに署名中…",
     "signingWithdrawal": "出金に署名中…",
     "submittingWithdrawal": "出金を送信中…",
-    "approvingToken": "{{symbol}}を承認中…"
+    "approvingToken": "{{symbol}}を承認中…",
+    "checkingSolana": "Solana 上でトランザクションを確認しています…"
   },
   "toasts": {
     "claimed": "受け取り完了。{{token}}をRougeChainウォレットにミントしました。",
@@ -183,7 +190,10 @@
     "withdrawQueuedBtc": "出金をキューに追加しました。BTCリレイヤーがお客様のBitcoinアドレスへBTCを送金します。",
     "withdrawSubmittedXrge": "出金を送信しました！リレイヤーがBase上でXRGEをリリースします。",
     "withdrawSubmittedEvm": "出金を送信しました！リレイヤーがお客様のBaseアドレスへ{{symbol}}を送金します。",
-    "depositSentAuto": "入金を送信しました。{{token}}は自動的に反映されます（通常は数分）。このページを離れても大丈夫です。"
+    "depositSentAuto": "入金を送信しました。{{token}}は自動的に反映されます（通常は数分）。このページを離れても大丈夫です。",
+    "claimedQsol": "入金を反映しました。qSOL は RougeChain ウォレットにあります。",
+    "solAlreadyCredited": "新しく反映するものはありません。この入金はすでに反映済みか、最低額を下回っています。",
+    "withdrawQueuedSol": "出金を受け付けました。ブリッジがあなたの Solana アドレスに SOL を送ります。"
   },
   "errors": {
     "networkNotConfirmed": "ネットワーク未確認 — 資金保護のためブリッジを無効にしています",
@@ -219,7 +229,11 @@
     "wrongChain": "Baseウォレットが誤ったネットワーク（チェーン{{actual}}）に接続されています。{{chain}}（{{expected}}）に切り替えて、もう一度お試しください。",
     "rejected": "ウォレットでリクエストが拒否されました",
     "approvalFailedToken": "{{symbol}}の承認がBase上で失敗またはタイムアウトしました",
-    "depositReverted": "入金トランザクションがBase上で失敗したため、何も入金されていません。もう一度お試しください。"
+    "depositReverted": "入金トランザクションがBase上で失敗したため、何も入金されていません。もう一度お試しください。",
+    "solClaimFailed": "その入金を確認できませんでした",
+    "invalidSolSignature": "有効な Solana トランザクション署名を入力してください",
+    "invalidSolAddress": "有効な Solana アドレスを入力してください",
+    "solBelowMinimum": "qSOL の最低出金額は {{min}} SOL です（Solana ネットワーク手数料は支払いから差し引かれます）。"
   },
   "approve": {
     "txTitle": "{{chain}}のトランザクションを承認",
@@ -256,5 +270,37 @@
     "mainnet": "メインネット",
     "testnet": "テストネット"
   },
-  "unknownChain": "不明"
+  "unknownChain": "不明",
+  "sol": {
+    "connectForAddress": "Solana の入金アドレスを取得するには、RougeChain ウォレットをロック解除または接続してください。",
+    "received": "受け取りました：{{amount}} qSOL を反映",
+    "nowInWallet": "qSOL が RougeChain ウォレットに入りました。",
+    "yourDepositAddress": "あなたの Solana 入金アドレス",
+    "fetchingAddress": "入金アドレスを取得しています…",
+    "tryAgain": "再試行",
+    "depositQrAlt": "Solana 入金アドレスの QR コード",
+    "depositAddressLabel": "入金アドレス",
+    "sendFromAnyWallet": "任意のウォレットや取引所から SOL を送ってください。メモは不要です。Solana 上で送金が確定すると（約 1 分）、qSOL が自動的に反映されます。",
+    "limitsAria": "Solana 入金の上限・下限",
+    "minimumDeposit": "最低入金額",
+    "depositFee": "入金手数料",
+    "onlySol": "Solana ネットワークで SOL のみを送ってください。他のトークン（USDC、その他の SPL トークン）や {{min}} SOL 未満の入金は反映されません。",
+    "testClusterOnly": "テストネットワーク：Solana {{cluster}} のみ。本物の SOL を送らないでください。",
+    "addressWarmingUp": "入金アドレスを準備中です。少し待ってからもう一度お試しください。",
+    "addressFetchFailed": "入金アドレスを取得できませんでした。もう一度お試しください。",
+    "watching": "入金を待っています…",
+    "check": {
+      "title": "入金が届きませんか？",
+      "intro": "入金は自動的に反映されます。数分たっても反映されない場合は、Solana のトランザクション署名を貼り付けると、ブリッジがすぐに確認します。",
+      "signatureLabel": "Solana トランザクション署名",
+      "signaturePlaceholder": "ウォレットまたは Solana Explorer の署名",
+      "checking": "確認中…",
+      "button": "入金を確認"
+    }
+  },
+  "solWithdraw": {
+    "feeAria": "Solana 出金手数料",
+    "networkFee": "Solana ネットワーク手数料（見積もり）",
+    "feeNote": "支払いの実際のネットワーク手数料は、受け取る SOL から差し引かれます（最大 {{max}} SOL）。"
+  }
 }

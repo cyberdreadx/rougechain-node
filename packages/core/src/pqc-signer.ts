@@ -731,8 +731,8 @@ export function createSignedBridgeWithdraw(
   evmAddress: string,
   tokenSymbol: string = "qETH",
   fee: number = 0.1,
-  // qBTC withdrawals carry a Bitcoin address in evmAddress — it must be signed
-  // verbatim, not 0x-prefixed. Set false to skip EVM normalization.
+  // qBTC / qSOL withdrawals carry a Bitcoin / Solana address in evmAddress — it must be
+  // signed verbatim, not 0x-prefixed. Set false to skip EVM normalization.
   normalizeEvm: boolean = true
 ): SignedTransaction {
   const payload: TransactionPayload = {

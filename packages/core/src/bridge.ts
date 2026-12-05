@@ -146,6 +146,16 @@ export interface BridgeConfig {
   btcMinWithdrawSats?: number;
   /** Max Bitcoin network fee (sats) deducted from a qBTC payout (node QV_BRIDGE_BTC_MAX_NETWORK_FEE_SATS). */
   btcMaxNetworkFeeSats?: number;
+  /** Solana cluster of the SOL bridge (present only when the node has the SOL bridge configured). */
+  solNetwork?: SolNetwork;
+  /** Smallest SOL deposit the node credits, in lamports. */
+  solMinDepositLamports?: number;
+  /** Flat fee kept from each SOL deposit, in lamports (qSOL minted = deposit − fee). */
+  solDepositFeeLamports?: number;
+  /** Minimum qSOL withdrawal, in lamports. */
+  solMinWithdrawLamports?: number;
+  /** Max Solana network fee (lamports) deducted from a qSOL payout. */
+  solMaxNetworkFeeLamports?: number;
 }
 
 /**
@@ -176,6 +186,11 @@ export async function getBridgeConfig(): Promise<BridgeConfig> {
       btcNetwork: data.btcNetwork === "mainnet" || data.btcNetwork === "testnet" ? data.btcNetwork : undefined,
       btcMinWithdrawSats: typeof data.btcMinWithdrawSats === "number" ? data.btcMinWithdrawSats : undefined,
       btcMaxNetworkFeeSats: typeof data.btcMaxNetworkFeeSats === "number" ? data.btcMaxNetworkFeeSats : undefined,
+      solNetwork: data.solNetwork === "mainnet" || data.solNetwork === "devnet" || data.solNetwork === "testnet" ? data.solNetwork : undefined,
+      solMinDepositLamports: typeof data.solMinDepositLamports === "number" ? data.solMinDepositLamports : undefined,
+      solDepositFeeLamports: typeof data.solDepositFeeLamports === "number" ? data.solDepositFeeLamports : undefined,
+      solMinWithdrawLamports: typeof data.solMinWithdrawLamports === "number" ? data.solMinWithdrawLamports : undefined,
+      solMaxNetworkFeeLamports: typeof data.solMaxNetworkFeeLamports === "number" ? data.solMaxNetworkFeeLamports : undefined,
     };
   } catch {
     return { enabled: false };
@@ -227,7 +242,8 @@ export async function bridgeWithdraw(params: BridgeWithdrawParams): Promise<Brid
   // qBTC withdrawals put a Bitcoin address in the evmAddress field (the daemon
   // stores it generically) — it must be sent verbatim, never 0x-prefixed like a
   // real EVM address. Only normalize for actual EVM-target tokens.
-  const isBtc = params.tokenSymbol === "qBTC";
+  // qSOL likewise carries a Solana address (base58, case-sensitive).
+  const isBtc = params.tokenSymbol === "qBTC" || params.tokenSymbol === "qSOL";
   const evmAddr = isBtc
     ? params.evmAddress
     : (params.evmAddress.startsWith("0x") ? params.evmAddress : `0x${params.evmAddress}`);
@@ -367,6 +383,73 @@ export function getMempoolTxUrl(txid: string, network?: "mainnet" | "testnet"): 
     ? "https://mempool.space/testnet/tx/"
     : "https://mempool.space/tx/";
   return `${base}${txid}`;
+}
+
+// ── SOL Bridge (Solana ↔ RougeChain via per-user deposit addresses) ────
+
+export type SolNetwork = "mainnet" | "devnet" | "testnet";
+
+export interface SolDepositAddressResult {
+  success: boolean;
+  /** A Solana address bound to the recipient (stable across calls). */
+  address?: string;
+  error?: string;
+}
+
+/**
+ * Request the Solana deposit address bound to the recipient's rouge1… address. SOL sent to it
+ * from any wallet is credited as qSOL once the transfer is final on Solana. While the node's
+ * address pool is warming up it returns success:false with a "pool" error — retry shortly.
+ */
+export async function getSolDepositAddress(recipient: string): Promise<SolDepositAddressResult> {
+  const baseUrl = getCoreApiBaseUrl();
+  if (!baseUrl) {
+    return { success: false, error: "No API configured" };
+  }
+  try {
+    const res = await fetch(`${baseUrl}/bridge/sol/deposit-address`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...getCoreApiHeaders() },
+      body: JSON.stringify({ recipient }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return {
+      success: data.success === true,
+      address: typeof data.address === "string" ? data.address : undefined,
+      error: data.error,
+    };
+  } catch (e) {
+    return { success: false, error: e instanceof Error ? e.message : "Failed to fetch deposit address" };
+  }
+}
+
+/**
+ * Ask the node to credit a SOL deposit now, by its Solana transaction signature. Only needed if
+ * the automatic watcher has not picked it up. Safe to repeat: a deposit is credited once, and
+ * `txId` is set only when this call minted.
+ */
+export async function claimSolBridgeDeposit(signature: string): Promise<BridgeClaimResult> {
+  const baseUrl = getCoreApiBaseUrl();
+  if (!baseUrl) {
+    return { success: false, error: "No API configured" };
+  }
+  const res = await fetch(`${baseUrl}/bridge/sol/claim`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getCoreApiHeaders() },
+    body: JSON.stringify({ signature }),
+  });
+  const data = await res.json().catch(() => ({}));
+  return {
+    success: data.success === true,
+    txId: data.txId ?? undefined,
+    error: data.error ?? undefined,
+  };
+}
+
+/** Solana Explorer link for a transaction signature (cluster-aware). */
+export function getSolanaTxUrl(signature: string, network?: SolNetwork): string {
+  const cluster = network === "devnet" || network === "testnet" ? `?cluster=${network}` : "";
+  return `https://explorer.solana.com/tx/${encodeURIComponent(signature)}${cluster}`;
 }
 
 // ── XRGE Bridge (Base ↔ RougeChain via BridgeVault) ─────────────
@@ -547,7 +630,7 @@ export async function getBridgeHistory(pubkey: string): Promise<BridgeHistoryEnt
     }
     if (fromNode.length > 0) return fromNode;
 
-    const bridgeSymbols = ["qETH", "qUSDC", "XRGE", "qBTC"];
+    const bridgeSymbols = ["qETH", "qUSDC", "XRGE", "qBTC", "qSOL"];
 
     return txs
       .filter((tx: any) => {
@@ -592,7 +675,7 @@ export interface PendingWithdrawal {
   attempts: number;
   lastError?: string;
   createdAt: number;
-  /** For qBTC releases: the on-chain Bitcoin payout txid once fulfilled. */
+  /** For qBTC / qSOL releases: the payout transaction on Bitcoin / Solana once fulfilled. */
   payoutTxid?: string;
 }
 

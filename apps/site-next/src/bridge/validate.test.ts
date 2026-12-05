@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { humanToQeth } from "@rougechain/core/token-decimals";
-import { formatUnits, parseBtcAddress, parseDepositAmount, parseEvmAddress, parseWithdrawAmount, normalizeBtcTxid, isBaseTxHash, WEI_PER_QETH_UNIT } from "./validate";
+import { normalizeSolSignature, parseSolAddress, formatUnits, parseBtcAddress, parseDepositAmount, parseEvmAddress, parseWithdrawAmount, normalizeBtcTxid, isBaseTxHash, WEI_PER_QETH_UNIT } from "./validate";
 
 const ok = <T,>(r: { ok: true; value: T } | { ok: false; error: string }): T => {
   if (!r.ok) throw new Error(r.error);
@@ -101,5 +101,33 @@ describe("addresses", () => {
     expect(isBaseTxHash("a".repeat(64))).toBe(false);
     expect(normalizeBtcTxid(`0x${"B".repeat(64)}`)).toBe("B".repeat(64));
     expect(normalizeBtcTxid("zz")).toBeNull();
+  });
+});
+
+describe("Solana", () => {
+  const ADDR = "2guuPEeuCwBEUz4DuMPFtSMbZYDQBtCD3sEvZ673CzZ4";
+  const SIG = "3qKY36u5esSs9hUS3DTKxpJBQSNjnD3BWBMVh9nnJ5dAn7mDwEA5KqFYEepSfL9jrNBdaKLYu8EPdgXa76U5VZk7";
+
+  it("addresses: base58 of exactly 32 bytes, kept verbatim (case-sensitive, no 0x)", () => {
+    expect(ok(parseSolAddress(`  ${ADDR} `))).toBe(ADDR);
+    expect(ok(parseSolAddress("11111111111111111111111111111111"))).toBe("11111111111111111111111111111111"); // 32 zero bytes
+    expect(ok(parseSolAddress("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"))).toBeTruthy();
+    for (const bad of ["", "abc", ADDR.slice(0, -1), `${ADDR}1`, ADDR.replace("g", "0"), ADDR.replace("g", "l"), "0x3333333333333333333333333333333333333333", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", SIG]) {
+      expect(err(parseSolAddress(bad))).toBe("Enter a valid Solana address");
+    }
+  });
+
+  it("signatures: base58 of exactly 64 bytes", () => {
+    expect(normalizeSolSignature(` ${SIG}\n`)).toBe(SIG);
+    for (const bad of ["", "abc", ADDR, SIG.slice(0, 40), `${SIG}2222`, "c".repeat(64), SIG.replace("K", "O")]) expect(normalizeSolSignature(bad)).toBeNull();
+  });
+
+  it("amounts: lamports, 9 decimals, exact; SOL is never a Base deposit", () => {
+    expect(ok(parseWithdrawAmount("SOL", "0.05"))).toBe(50_000_000);
+    expect(ok(parseWithdrawAmount("SOL", "1.000000001"))).toBe(1_000_000_001);
+    expect(ok(parseWithdrawAmount("SOL", "0.1"))).toBe(100_000_000); // 0.1 * 1e9 is not exact in floats
+    expect(err(parseWithdrawAmount("SOL", "0.0000000001"))).toMatch(/9 decimal/);
+    expect(parseDepositAmount("SOL", "1").ok).toBe(false);
+    expect(formatUnits(199_990_000, 9)).toBe("0.19999");
   });
 });

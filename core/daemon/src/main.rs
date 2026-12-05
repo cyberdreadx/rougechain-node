@@ -17,6 +17,7 @@ mod websocket;
 mod jsonrpc;
 mod indexer;
 mod bridge_btc;
+mod bridge_sol;
 mod bridge_activity;
 mod push;
 mod social_push;
@@ -236,6 +237,9 @@ struct AppState {
     /// Watch-only registry of HD deposit addresses (pool + per-recipient assignments). The daemon
     /// holds no Bitcoin key; the relayer derives these from its seed and registers them here.
     btc_deposit_store: Arc<BtcDepositStore>,
+    /// The same registry for Solana deposit addresses (`sol_deposit_addresses.json`). The daemon
+    /// holds no Solana key either.
+    sol_deposit_store: Arc<BtcDepositStore>,
     bridge_relayer_secret: Option<String>,
     xrge_bridge_vault: Option<String>,
     xrge_bridge_token: String,
@@ -576,6 +580,10 @@ async fn main() -> Result<(), String> {
     let btc_deposit_store = Arc::new(
         BtcDepositStore::new(&data_dir_clone).map_err(|e| format!("btc deposit store: {}", e))?
     );
+    let sol_deposit_store = Arc::new(
+        BtcDepositStore::new_named(&data_dir_clone, "sol_deposit_addresses.json")
+            .map_err(|e| format!("sol deposit store: {}", e))?
+    );
     let regen_votes = Arc::new(
         quantum_vault_storage::regen_vote_store::RegenVoteStore::new(std::path::Path::new(&data_dir_clone))
             .map_err(|e| format!("regen vote store: {}", e))?
@@ -617,6 +625,7 @@ async fn main() -> Result<(), String> {
         bridge_claim_store,
         bridge_withdraw_store,
         btc_deposit_store,
+        sol_deposit_store,
         bridge_relayer_secret: std::env::var("BRIDGE_RELAYER_SECRET").ok().filter(|s| !s.is_empty()),
         admin_key: std::env::var("QV_ADMIN_KEY").ok().filter(|s| !s.is_empty()),
         xrge_bridge_vault: std::env::var("XRGE_BRIDGE_VAULT").ok().filter(|s| !s.is_empty()),
@@ -685,6 +694,57 @@ async fn main() -> Result<(), String> {
                         }
                     }
                     // Be polite to public Esplora between addresses.
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+            }
+        });
+    }
+
+    // Solana deposit watcher: poll each assigned deposit address, two-provider-verify the
+    // finalized transactions that paid into it, and mint qSOL to the bound recipient (dedupe per
+    // signature + address). Watch-only: the relayer moves the SOL into custody afterward.
+    {
+        let watch_node = app_state.node.clone();
+        let watch_deposits = app_state.sol_deposit_store.clone();
+        let watch_claims = app_state.bridge_claim_store.clone();
+        tokio::spawn(async move {
+            // "{signature}:{address}" pairs already settled (credited, too small, or not a deposit).
+            // A finalized transaction never changes, so these are never fetched again.
+            let mut settled: std::collections::HashSet<String> = std::collections::HashSet::new();
+            // Unverifiable transactions already reported, so each is logged once, not every cycle.
+            let mut reported: std::collections::HashSet<String> = std::collections::HashSet::new();
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                if bridge_sol::sol_custody_address().is_none() {
+                    continue; // Solana bridge not enabled
+                }
+                let assignments = match watch_deposits.list_assignments() {
+                    Ok(a) => a,
+                    Err(_) => continue,
+                };
+                for a in assignments {
+                    let scan = {
+                        let skip = |sig: &str| settled.contains(&format!("{}:{}", sig, a.address));
+                        match bridge_sol::scan_sol_address_deposits(&a.address, &skip).await {
+                            Ok(s) => s,
+                            Err(_) => continue, // provider hiccup — retry next cycle
+                        }
+                    };
+                    for sig in scan.not_deposits {
+                        settled.insert(format!("{}:{}", sig, a.address));
+                    }
+                    for (sig, reason) in scan.unverified {
+                        if reported.insert(format!("{}:{}", sig, a.address)) {
+                            eprintln!("[sol-watch] cannot verify {} for deposit address {} yet: {} — will keep retrying", sig, a.address, reason);
+                        }
+                    }
+                    for d in scan.deposits {
+                        match credit_sol_deposit(&watch_node, &watch_claims, &a.recipient, &d).await {
+                            Ok(_) => { settled.insert(format!("{}:{}", d.signature, d.address)); }
+                            Err(e) => eprintln!("[sol-watch] {} — will retry", e),
+                        }
+                    }
+                    // Be polite to public RPC providers between addresses.
                     tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 }
             }
@@ -1129,6 +1189,12 @@ fn build_http_router(state: AppState) -> Router {
         .route("/api/bridge/btc/deposit-address", post(bridge_btc_deposit_address))
         .route("/api/bridge/btc/deposit-pool", post(bridge_btc_deposit_pool))
         .route("/api/bridge/btc/deposit-addresses", get(bridge_btc_deposit_addresses))
+        .route("/api/bridge/sol/claim", post(bridge_sol_claim))
+        .route("/api/bridge/sol/withdrawals", get(bridge_sol_withdrawals))
+        .route("/api/bridge/sol/withdrawals/:tx_id", delete(bridge_sol_withdrawal_fulfill))
+        .route("/api/bridge/sol/deposit-address", post(bridge_sol_deposit_address))
+        .route("/api/bridge/sol/deposit-pool", post(bridge_sol_deposit_pool))
+        .route("/api/bridge/sol/deposit-addresses", get(bridge_sol_deposit_addresses))
         // XRGE bridge endpoints
         .route("/api/bridge/xrge/config", get(xrge_bridge_config))
         .route("/api/bridge/xrge/claim", post(xrge_bridge_claim))
@@ -2031,6 +2097,7 @@ struct AllTokensResponse {
 fn token_decimals(symbol: &str) -> u8 {
     match symbol.to_uppercase().as_str() {
         "QBTC" => 8, // 1 unit = 1 satoshi
+        "QSOL" => 9, // 1 unit = 1 lamport
         "QUSDC" | "QETH" => 6,
         _ => 0, // XRGE + user-created tokens
     }
@@ -2052,6 +2119,7 @@ fn canonical_tokens() -> &'static [CanonicalToken] {
         CanonicalToken { symbol: "qBTC", name: "qBTC", description: "Quantum-wrapped Bitcoin — bridged 1:1 via the RougeChain BTC bridge. 8 decimals (1 unit = 1 satoshi)." },
         CanonicalToken { symbol: "qETH", name: "qETH", description: "Quantum-wrapped Ethereum — bridged via the RougeChain EVM bridge. 6 decimals." },
         CanonicalToken { symbol: "qUSDC", name: "qUSDC", description: "Quantum-wrapped USDC — bridged via the RougeChain EVM bridge. 6 decimals." },
+        CanonicalToken { symbol: "qSOL", name: "qSOL", description: "Quantum-wrapped Solana — bridged 1:1 via the RougeChain Solana bridge. 9 decimals (1 unit = 1 lamport)." },
     ]
 }
 
@@ -7390,6 +7458,22 @@ struct BridgeConfigResponse {
     /// (QV_BRIDGE_BTC_MAX_NETWORK_FEE_SATS). None when BTC is off.
     #[serde(skip_serializing_if = "Option::is_none")]
     btc_max_network_fee_sats: Option<u64>,
+    /// Solana cluster the SOL bridge is on ("mainnet"/"devnet"/"testnet"). None when the Solana
+    /// bridge is not configured; the `sol*` amounts below are present exactly when this is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sol_network: Option<String>,
+    /// Smallest SOL deposit that is credited, in lamports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sol_min_deposit_lamports: Option<u64>,
+    /// Flat fee kept from each SOL deposit, in lamports (qSOL minted = deposit − fee).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sol_deposit_fee_lamports: Option<u64>,
+    /// Minimum qSOL withdrawal, in lamports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sol_min_withdraw_lamports: Option<u64>,
+    /// Max Solana network fee deducted from a qSOL payout, in lamports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sol_max_network_fee_lamports: Option<u64>,
 }
 
 /// The Base chain the bridge is configured to talk to. Fail-safe by design:
@@ -7575,6 +7659,18 @@ fn check_btc_withdraw_admission(
     Ok(())
 }
 
+/// qSOL-only admission rule: reject withdrawals below the SOL minimum (lamports) before any burn.
+fn check_sol_withdraw_admission(
+    route: quantum_vault_bridge_exec::PayoutRoute,
+    amount_units: u64,
+    sol_min_lamports: u64,
+) -> Result<(), String> {
+    if route == quantum_vault_bridge_exec::PayoutRoute::Sol {
+        bridge_sol::check_sol_withdraw_minimum(amount_units, sol_min_lamports)?;
+    }
+    Ok(())
+}
+
 /// Constant-time comparison for secrets / API keys. Avoids the trivial early-exit timing
 /// oracle of `==` on the relayer secret and admin key, both of which authorize custody
 /// payouts and mints. Runs over the longer of the two lengths and folds a length mismatch
@@ -7610,6 +7706,13 @@ async fn bridge_config(State(state): State<AppState>) -> Json<BridgeConfigRespon
     } else {
         None
     };
+    // The Solana bridge is independent too: it needs only a Solana custody address.
+    let sol_network = if bridge_sol::sol_custody_address().is_some() {
+        supported_tokens.push("SOL".to_string());
+        Some(bridge_sol::sol_network())
+    } else {
+        None
+    };
 
     Json(BridgeConfigResponse {
         enabled,
@@ -7620,6 +7723,11 @@ async fn bridge_config(State(state): State<AppState>) -> Json<BridgeConfigRespon
         btc_max_network_fee_sats: btc_network.as_ref().map(|_| bridge_btc::btc_max_network_fee_sats()),
         btc_custody_address,
         btc_network,
+        sol_min_deposit_lamports: sol_network.as_ref().map(|_| bridge_sol::sol_min_deposit_lamports()),
+        sol_deposit_fee_lamports: sol_network.as_ref().map(|_| bridge_sol::sol_deposit_fee_lamports()),
+        sol_min_withdraw_lamports: sol_network.as_ref().map(|_| bridge_sol::sol_min_withdraw_lamports()),
+        sol_max_network_fee_lamports: sol_network.as_ref().map(|_| bridge_sol::sol_max_network_fee_lamports()),
+        sol_network,
     })
 }
 
@@ -8210,11 +8318,14 @@ async fn bridge_withdraw(
         // Bridge readiness is keyed on the AUTHORIZED route, not a caller-chosen string.
         let bridge_ready = match auth.route {
             PayoutRoute::Btc => bridge_btc::btc_custody_address().is_some(),
+            PayoutRoute::Sol => bridge_sol::sol_custody_address().is_some(),
             _ => state.bridge_custody_address.as_ref().map(|s| !s.is_empty()).unwrap_or(false),
         };
         if !bridge_ready {
             return fail(if auth.route == PayoutRoute::Btc {
                 "BTC bridge is not enabled (QV_BRIDGE_BTC_CUSTODY not set)".to_string()
+            } else if auth.route == PayoutRoute::Sol {
+                "Solana bridge is not enabled (QV_BRIDGE_SOL_CUSTODY not set)".to_string()
             } else {
                 "Bridge is not enabled (QV_BRIDGE_CUSTODY_ADDRESS not set)".to_string()
             });
@@ -8225,6 +8336,10 @@ async fn bridge_withdraw(
         // qBTC minimum: the Bitcoin network fee is deducted from the payout, so tiny withdrawals
         // are refused HERE — before submit_bridge_withdraw_tx_signed builds the burn tx below.
         if let Err(e) = check_btc_withdraw_admission(auth.route, auth.amount, bridge_btc::btc_min_withdraw_sats()) {
+            return fail(e);
+        }
+        // qSOL minimum: same reason, and it keeps a payout to a new Solana address above rent.
+        if let Err(e) = check_sol_withdraw_admission(auth.route, auth.amount, bridge_sol::sol_min_withdraw_lamports()) {
             return fail(e);
         }
         // The node-cosigned TxV1 is built ONLY from authorized (signed + canonicalized) values.
@@ -8397,6 +8512,7 @@ impl bridge_activity::ActivitySource for NodeActivitySource {
         bridge_activity::ExternalConfig {
             base_chain_id: configured_bridge_chain_id(),
             btc_network: bridge_btc::btc_network(),
+            sol_network: bridge_sol::sol_network(),
         }
     }
 }
@@ -9077,6 +9193,272 @@ async fn bridge_btc_deposit_addresses(
                 "success": true, "addresses": items,
                 "poolRemaining": state.btc_deposit_store.pool_remaining(),
                 "maxIndex": state.btc_deposit_store.max_index()
+            }))
+        }
+        Err(e) => Json(serde_json::json!({"success": false, "error": e})),
+    }
+}
+
+// ============================================
+// Solana Bridge endpoints (Solana <-> RougeChain L1)
+// ============================================
+//
+// SOL → qSOL: the user asks for their own deposit address (/deposit-address) and sends SOL to it
+// from any wallet or exchange. The deposit watcher (spawned in main) verifies the finalized
+// transaction on two providers and mints qSOL (1 unit = 1 lamport) minus the flat deposit fee.
+// qSOL → SOL: the user burns qSOL via /api/bridge/withdraw (tokenSymbol "qSOL", evmAddress = the
+// Solana destination); the external Solana relayer pays it from custody, naming the withdrawal in
+// a memo, and the daemon verifies that payout before marking it fulfilled. No Solana key here.
+
+fn is_sol_withdrawal(w: &PendingWithdrawal) -> bool {
+    w.token_symbol.eq_ignore_ascii_case("qSOL")
+}
+
+/// Claim-store key of one Solana deposit: a transaction can pay several deposit addresses, so the
+/// address is part of the key.
+fn sol_deposit_claim_key(signature: &str, address: &str) -> String {
+    format!("soladdr:{}:{}", signature, address)
+}
+
+/// Credit one VERIFIED Solana deposit to `recipient`: apply the amount rules, reserve the deposit
+/// in the claim store (persisted before the mint, fail closed), then mint. Returns the mint tx id,
+/// or None when there is nothing to do (already credited, or below the minimum deposit).
+async fn credit_sol_deposit(
+    node: &Arc<L1Node>,
+    claims: &Arc<BridgeClaimStore>,
+    recipient: &str,
+    d: &bridge_sol::SolAddressDeposit,
+) -> Result<Option<String>, String> {
+    let units = match bridge_sol::deposit_mint_units(
+        d.lamports,
+        bridge_sol::sol_min_deposit_lamports(),
+        bridge_sol::sol_deposit_fee_lamports(),
+    ) {
+        Some(u) => u,
+        None => return Ok(None), // below the minimum: ignored
+    };
+    let key = sol_deposit_claim_key(&d.signature, &d.address);
+    match claims.insert_if_absent(key.clone()).await {
+        Ok(true) => {}
+        Ok(false) => return Ok(None), // already credited
+        Err(e) => return Err(format!("could not persist the claim for deposit {}: {}", d.signature, e)),
+    }
+    use quantum_vault_crypto::{bytes_to_hex, sha256};
+    use quantum_vault_types::encode_tx_v1;
+    match node.submit_bridge_mint_tx(recipient, units, bridge_sol::QSOL_SYMBOL) {
+        Ok(tx) => {
+            eprintln!(
+                "[sol-bridge] minted {} qSOL units to {} (deposit {} of {} lamports into {})",
+                units, recipient, d.signature, d.lamports, d.address
+            );
+            Ok(Some(bytes_to_hex(&sha256(&encode_tx_v1(&tx)))))
+        }
+        Err(e) => {
+            let _ = claims.remove(&key).await;
+            Err(format!("mint failed for deposit {}: {}", d.signature, e))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SolBridgeClaimRequest {
+    /// Signature of the Solana transaction that paid a deposit address.
+    signature: String,
+}
+
+/// POST /api/bridge/sol/claim — credit a deposit the periodic scan has not picked up yet.
+/// Permissionless and safe: the transaction is verified exactly as the watcher does, and qSOL
+/// goes to the recipient bound to the deposit address it paid — nothing the caller sends can
+/// redirect it. Idempotent (same claim key as the watcher).
+async fn bridge_sol_claim(
+    State(state): State<AppState>,
+    Json(body): Json<SolBridgeClaimRequest>,
+) -> Json<BridgeClaimResponse> {
+    let fail = |e: String| Json(BridgeClaimResponse { success: false, tx_id: None, error: Some(e) });
+    if bridge_sol::sol_custody_address().is_none() {
+        return fail("Solana bridge is not enabled (QV_BRIDGE_SOL_CUSTODY not set)".to_string());
+    }
+    let store = state.sol_deposit_store.clone();
+    let watched = move |a: &str| matches!(store.recipient_for(a), Ok(Some(_)));
+    let deposits = match bridge_sol::verify_sol_deposit_tx(&body.signature, &watched).await {
+        Ok(d) => d,
+        Err(e) => return fail(e),
+    };
+    if deposits.is_empty() {
+        return fail("that transaction did not pay SOL into a RougeChain deposit address".to_string());
+    }
+    let mut minted = None;
+    for d in &deposits {
+        let recipient = match state.sol_deposit_store.recipient_for(&d.address) {
+            Ok(Some(r)) => r,
+            _ => continue,
+        };
+        match credit_sol_deposit(&state.node, &state.bridge_claim_store, &recipient, d).await {
+            Ok(Some(id)) => minted = Some(id),
+            Ok(None) => {}
+            Err(e) => return fail(e),
+        }
+    }
+    match minted {
+        Some(id) => Json(BridgeClaimResponse { success: true, tx_id: Some(id), error: None }),
+        None => Json(BridgeClaimResponse {
+            success: true,
+            tx_id: None,
+            error: Some("Deposit already credited, or below the minimum deposit".to_string()),
+        }),
+    }
+}
+
+/// GET /api/bridge/sol/withdrawals — pending qSOL withdrawals for the Solana relayer to pay out.
+async fn bridge_sol_withdrawals(State(state): State<AppState>) -> Json<BridgeWithdrawalsResponse> {
+    // Fail closed while derived bridge state is degraded: the relayer gets an EMPTY list.
+    let list = match relayer_payable_withdrawals(&state).await { Ok(v) => v, Err(e) => { eprintln!("[bridge] sol withdrawals list refused: {}", e); return Json(BridgeWithdrawalsResponse { withdrawals: Vec::new() }); } };
+    Json(BridgeWithdrawalsResponse {
+        withdrawals: list
+            .into_iter()
+            .filter(is_sol_withdrawal)
+            .map(|w| BridgeWithdrawalItem {
+                tx_id: w.tx_id,
+                evm_address: w.evm_address,
+                amount_units: w.amount_units,
+                created_at: w.created_at,
+                owner_pubkey: w.owner_pubkey,
+                token_symbol: w.token_symbol,
+                status: w.status,
+                attempts: w.attempts,
+                last_error: w.last_error,
+            })
+            .collect(),
+    })
+}
+
+/// Extract the Solana payout signature from a relayer fulfill body: top-level
+/// `{ "solSignature": "…" }` (relayer-secret path) or inside a signed request's `payload`.
+fn sol_payout_signature_from_body(body: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    v.get("solSignature")
+        .or_else(|| v.get("payload").and_then(|p| p.get("solSignature")))
+        .and_then(|x| x.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// DELETE /api/bridge/sol/withdrawals/:tx_id — mark a qSOL withdrawal fulfilled, but only after
+/// verifying the Solana payout on-chain: finalized, signed by custody, naming THIS withdrawal in
+/// a memo, and paying the destination the owed lamports (or the owed lamports minus that
+/// transaction's own network fee, at most QV_BRIDGE_SOL_MAX_NETWORK_FEE_LAMPORTS). Auth mirrors
+/// the other payout rails: relayer secret or node-signed body.
+async fn bridge_sol_withdrawal_fulfill(
+    State(state): State<AppState>,
+    Path(tx_id): Path<String>,
+    headers: axum::http::HeaderMap,
+    body: String,
+) -> Json<BridgeFulfillResponse> {
+    let fail = |e: String| Json(BridgeFulfillResponse { success: false, error: Some(e) });
+    if let Err(e) = authorize_relayer_or_operator(&state, &headers, &body).await {
+        return fail(e);
+    }
+    let signature = match sol_payout_signature_from_body(&body) {
+        Some(s) => s,
+        None => return fail("missing solSignature (Solana payout signature) in body".to_string()),
+    };
+    let record = match state.bridge_withdraw_store.get(&tx_id) {
+        Ok(Some(w)) => w,
+        Ok(None) => return fail("Withdrawal not found".to_string()),
+        Err(e) => return fail(e),
+    };
+    if !is_sol_withdrawal(&record) {
+        return fail("not a qSOL withdrawal".to_string());
+    }
+    let custody = match bridge_sol::sol_custody_address() {
+        Some(c) => c,
+        None => return fail("Solana bridge custody not configured".to_string()),
+    };
+    // qSOL: 1 unit == 1 lamport, so the owed lamports equal the burned unit count.
+    let owed = record.amount_units;
+    match bridge_sol::verify_sol_payout(&signature, &custody, &record.evm_address, owed, &record.tx_id).await {
+        Ok(v) => eprintln!(
+            "[bridge-sol] payout {} for {} verified: {:?}, paid {} lamports, fee {} lamports, owed {}",
+            signature, tx_id, v.rule, v.paid_lamports, v.fee_lamports, owed
+        ),
+        Err(e) => return fail(format!("payout not verified: {}", e)),
+    }
+    // The memo already binds the payment to this withdrawal; the store enforces it a second time
+    // (one signature settles one withdrawal), keeping the case-sensitive signature verbatim.
+    match state.bridge_withdraw_store.mark_fulfilled_unique_payout_exact(&tx_id, &signature) {
+        Ok(true) => Json(BridgeFulfillResponse { success: true, error: None }),
+        Ok(false) => fail("Withdrawal not found or already fulfilled".to_string()),
+        Err(e) => fail(e),
+    }
+}
+
+/// POST /api/bridge/sol/deposit-address — hand the caller a unique Solana deposit address bound
+/// to their RougeChain recipient (stable per recipient). Public: the address credits the
+/// recipient the caller names, so it can never redirect anyone else's funds.
+async fn bridge_sol_deposit_address(
+    State(state): State<AppState>,
+    Json(body): Json<BtcDepositAddressRequest>,
+) -> Json<BtcDepositAddressResponse> {
+    let fail = |e: &str| Json(BtcDepositAddressResponse { success: false, address: None, error: Some(e.to_string()) });
+    if bridge_sol::sol_custody_address().is_none() {
+        return fail("Solana bridge is not enabled");
+    }
+    let recipient = normalize_recipient(&body.recipient);
+    if recipient.is_empty() {
+        return fail("recipient (RougeChain address) is required");
+    }
+    match state.sol_deposit_store.assign(&recipient) {
+        Ok(Some(addr)) => Json(BtcDepositAddressResponse { success: true, address: Some(addr), error: None }),
+        Ok(None) => fail("No deposit address available yet — the relayer is topping up the pool, try again shortly."),
+        Err(e) => fail(&e),
+    }
+}
+
+/// POST /api/bridge/sol/deposit-pool — relayer registers freshly-derived pool addresses.
+/// Relayer-secret gated. Only well-formed Solana addresses other than custody are stored.
+async fn bridge_sol_deposit_pool(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<BtcDepositPoolRequest>,
+) -> Json<serde_json::Value> {
+    if !relayer_authorized(&state, &headers) {
+        return Json(serde_json::json!({"success": false, "error": "unauthorized"}));
+    }
+    let custody = bridge_sol::sol_custody_address();
+    let entries: Vec<PoolEntry> = body
+        .addresses
+        .into_iter()
+        .filter(|e| bridge_sol::validate_sol_destination(&e.address, custody.as_deref()).is_ok())
+        .map(|e| PoolEntry { index: e.index, address: e.address })
+        .collect();
+    match state.sol_deposit_store.add_to_pool(entries) {
+        Ok(added) => Json(serde_json::json!({
+            "success": true, "added": added, "poolRemaining": state.sol_deposit_store.pool_remaining()
+        })),
+        Err(e) => Json(serde_json::json!({"success": false, "error": e})),
+    }
+}
+
+/// GET /api/bridge/sol/deposit-addresses — assigned (address, index, recipient) list for the
+/// relayer to sweep. Relayer-secret gated (exposes the address↔recipient map).
+async fn bridge_sol_deposit_addresses(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Json<serde_json::Value> {
+    if !relayer_authorized(&state, &headers) {
+        return Json(serde_json::json!({"success": false, "error": "unauthorized"}));
+    }
+    match state.sol_deposit_store.list_assignments() {
+        Ok(list) => {
+            let items: Vec<serde_json::Value> = list
+                .into_iter()
+                .map(|a| serde_json::json!({"address": a.address, "index": a.index, "recipient": a.recipient}))
+                .collect();
+            Json(serde_json::json!({
+                "success": true, "addresses": items,
+                "poolRemaining": state.sol_deposit_store.pool_remaining(),
+                "maxIndex": state.sol_deposit_store.max_index()
             }))
         }
         Err(e) => Json(serde_json::json!({"success": false, "error": e})),
@@ -11385,8 +11767,14 @@ mod btc_withdraw_admission_tests {
 
     #[test]
     fn minimum_only_applies_to_qbtc() {
-        for r in [PayoutRoute::Eth, PayoutRoute::Usdc, PayoutRoute::Xrge] {
+        for r in [PayoutRoute::Eth, PayoutRoute::Usdc, PayoutRoute::Xrge, PayoutRoute::Sol] {
             assert!(check_btc_withdraw_admission(r, 1, 2_000).is_ok());
+        }
+        // ...and the qSOL minimum only to qSOL.
+        assert!(super::check_sol_withdraw_admission(PayoutRoute::Sol, 1_999_999, 2_000_000).is_err());
+        assert!(super::check_sol_withdraw_admission(PayoutRoute::Sol, 2_000_000, 2_000_000).is_ok());
+        for r in [PayoutRoute::Eth, PayoutRoute::Usdc, PayoutRoute::Xrge, PayoutRoute::Btc] {
+            assert!(super::check_sol_withdraw_admission(r, 1, 2_000_000).is_ok());
         }
     }
 }
@@ -11498,12 +11886,14 @@ mod bridge_r1_helper_tests {
         assert!(is_eth_withdrawal(&pw("a", "qETH")));
         assert!(is_eth_withdrawal(&pw("a", "QETH")));
         assert!(is_usdc_withdrawal(&pw("a", "qUSDC")));
-        for sym in ["XRGE", "qBTC", "3EYE", "", "qDAI"] {
+        for sym in ["XRGE", "qBTC", "qSOL", "3EYE", "", "qDAI"] {
             assert!(!is_eth_withdrawal(&pw("a", sym)) && !is_usdc_withdrawal(&pw("a", sym)), "{sym} must not be on the EVM list");
         }
         // the dedicated lists still take their own assets
         assert!(is_xrge_withdrawal(&pw("a", "XRGE")) && is_xrge_withdrawal(&pw("xrge:abc", "")));
         assert!(is_btc_withdrawal(&pw("a", "qBTC")));
+        assert!(is_sol_withdrawal(&pw("a", "qSOL")) && is_sol_withdrawal(&pw("a", "QSOL")));
+        assert!(!is_sol_withdrawal(&pw("a", "qBTC")) && !is_btc_withdrawal(&pw("a", "qSOL")));
     }
 
     #[test]

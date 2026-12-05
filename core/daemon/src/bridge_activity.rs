@@ -161,6 +161,8 @@ pub struct ExternalConfig {
     pub base_chain_id: Option<u64>,
     /// "mainnet" | "testnet".
     pub btc_network: String,
+    /// "mainnet" | "devnet" | "testnet".
+    pub sol_network: String,
 }
 
 /// Everything the feed reads. The daemon implements it over the node + stores; tests use a fake.
@@ -240,6 +242,27 @@ fn valid_evm_hash(s: &str) -> bool {
 
 fn valid_btc_txid(s: &str) -> bool {
     s.len() == 64 && is_hex(s)
+}
+
+fn valid_sol_address(s: &str) -> bool {
+    crate::bridge_sol::validate_sol_address(s).is_ok()
+}
+
+fn valid_sol_signature(s: &str) -> bool {
+    crate::bridge_sol::valid_signature(s)
+}
+
+/// The external chain's address / transaction-reference format.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExtFormat { Evm, Btc, Sol }
+
+impl ExtFormat {
+    fn valid_address(self, s: &str) -> bool {
+        match self { ExtFormat::Evm => valid_evm_address(s), ExtFormat::Btc => valid_btc_address(s), ExtFormat::Sol => valid_sol_address(s) }
+    }
+    fn valid_tx_ref(self, s: &str) -> bool {
+        match self { ExtFormat::Evm => valid_evm_hash(s), ExtFormat::Btc => valid_btc_txid(s), ExtFormat::Sol => valid_sol_signature(s) }
+    }
 }
 
 pub fn is_tx_id(s: &str) -> bool {
@@ -397,7 +420,7 @@ struct External {
     chain_id: Option<String>,
     network: Option<String>,
     chain_label: String,
-    is_btc: bool,
+    format: ExtFormat,
 }
 
 fn external_for(token: &str, cfg: &ExternalConfig) -> External {
@@ -407,7 +430,7 @@ fn external_for(token: &str, cfg: &ExternalConfig) -> External {
             Some(84532) => (Some("84532".to_string()), Some("base-sepolia".to_string()), "base-sepolia"),
             _ => (None, None, "base"),
         };
-        External { asset: Some(asset), decimals: Some(decimals), chain_id, network, chain_label: label.to_string(), is_btc: false }
+        External { asset: Some(asset), decimals: Some(decimals), chain_id, network, chain_label: label.to_string(), format: ExtFormat::Evm }
     };
     match payout_route(token) {
         PayoutRoute::Eth => base("ETH", 6),
@@ -421,7 +444,22 @@ fn external_for(token: &str, cfg: &ExternalConfig) -> External {
                 chain_id: Some("bitcoin".to_string()),
                 network: Some(if testnet { "testnet" } else { "mainnet" }.to_string()),
                 chain_label: if testnet { "bitcoin-testnet" } else { "bitcoin" }.to_string(),
-                is_btc: true,
+                format: ExtFormat::Btc,
+            }
+        }
+        PayoutRoute::Sol => {
+            let (network, label) = match cfg.sol_network.as_str() {
+                "devnet" => ("devnet", "solana-devnet"),
+                "testnet" => ("testnet", "solana-testnet"),
+                _ => ("mainnet", "solana"),
+            };
+            External {
+                asset: Some("SOL"),
+                decimals: Some(9),
+                chain_id: Some("solana".to_string()),
+                network: Some(network.to_string()),
+                chain_label: label.to_string(),
+                format: ExtFormat::Sol,
             }
         }
         PayoutRoute::Unsupported => External {
@@ -430,7 +468,7 @@ fn external_for(token: &str, cfg: &ExternalConfig) -> External {
             chain_id: None,
             network: None,
             chain_label: "unknown".to_string(),
-            is_btc: false,
+            format: ExtFormat::Evm,
         },
     }
 }
@@ -468,12 +506,12 @@ pub fn build_item(
         ActivityKind::Withdrawal => {
             let (s, r) = withdrawal_status(in_block, receipt_ok, record, refunded);
             let addr = tx.external_address.as_deref().map(str::trim).filter(|a| {
-                if ext.is_btc { valid_btc_address(a) } else { valid_evm_address(a) }
+                ext.format.valid_address(a)
             });
             // Only a PAID item carries a payout hash, and only in the external chain's format.
             let hash = if s == ActivityStatus::Paid {
                 record.and_then(|r| r.payout_tx_hash.as_deref()).map(str::trim).filter(|h| {
-                    if ext.is_btc { valid_btc_txid(h) } else { valid_evm_hash(h) }
+                    ext.format.valid_tx_ref(h)
                 })
             } else {
                 None
@@ -761,7 +799,7 @@ mod tests {
     }
 
     fn mainnet_cfg() -> ExternalConfig {
-        ExternalConfig { base_chain_id: Some(8453), btc_network: "mainnet".into() }
+        ExternalConfig { base_chain_id: Some(8453), btc_network: "mainnet".into(), sol_network: "mainnet".into() }
     }
 
     fn record(tx_id: &str, token: &str, status: WithdrawalStatus, hash: Option<&str>) -> PendingWithdrawal {
@@ -908,7 +946,7 @@ mod tests {
         assert_eq!(d.status, ActivityStatus::Paid);
 
         // no Base chain configured → no external chain id
-        f.cfg = ExternalConfig { base_chain_id: None, btc_network: "mainnet".into() };
+        f.cfg = ExternalConfig { base_chain_id: None, btc_network: "mainnet".into(), sol_network: "mainnet".into() };
         let d = activity_item(&f, &mint_id).unwrap();
         assert_eq!((d.external_chain_id, d.external_network), (None, None));
     }
@@ -946,7 +984,7 @@ mod tests {
         let tx = withdraw_tx("XRGE", 250, EVM_DEST, 3);
         let id = compute_single_tx_hash(&tx);
         let mut f = Fake {
-            cfg: ExternalConfig { base_chain_id: Some(84532), btc_network: "testnet".into() },
+            cfg: ExternalConfig { base_chain_id: Some(84532), btc_network: "testnet".into(), sol_network: "devnet".into() },
             blocks: vec![block(5, vec![tx])],
             ..Default::default()
         };

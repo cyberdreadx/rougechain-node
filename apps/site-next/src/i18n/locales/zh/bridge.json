@@ -55,13 +55,16 @@
     "useLocal": "使用我的 RougeChain Base 钱包",
     "useLocalHint": "使用由助记词派生的 Base 地址，无需 MetaMask。每笔交易都需要您批准。",
     "amountAria": "金额（{{symbol}}）",
-    "feeLine": "跨链手续费：{{fee}}"
+    "feeLine": "跨链手续费：{{fee}}",
+    "receiveAtSolana": "接收地址（Solana 地址）",
+    "solAddressPlaceholder": "Solana 地址"
   },
   "info": {
     "depositXrge": "通过 Base 钱包完成两笔交易：授权 + 存入。1:1 兑换。",
     "depositEvm": "从您的 Base 钱包存入 {{asset}}。{{l1}} 会自动到达 RougeChain，通常需要几分钟。1:1 兑换。",
     "withdrawBtc": "提交提取请求 → BTC 中继器将比特币发送至您的地址。确认时间取决于比特币网络。",
-    "withdrawEvm": "提交提取请求 → 中继器在 Base 上释放（通常不到 2 分钟）。"
+    "withdrawEvm": "提交提取请求 → 中继器在 Base 上释放（通常不到 2 分钟）。",
+    "withdrawSol": "提交提现 → 跨链桥会将 SOL 发送到你的地址，通常在一两分钟内完成。"
   },
   "review": {
     "title": "核对",
@@ -83,7 +86,9 @@
     "confirmWithdraw": "签名并提取",
     "networkFeeDeducted": "比特币网络手续费（已扣除）",
     "receiveMinusFee": "{{amount}} BTC − 比特币网络手续费",
-    "feeEstimate": "≈ {{fee}} BTC（最多 {{max}}）"
+    "feeEstimate": "≈ {{fee}} BTC（最多 {{max}}）",
+    "solNetworkFeeDeducted": "Solana 网络手续费（已扣除）",
+    "solFeeEstimate": "≈ {{fee}} SOL（最高 {{max}}）"
   },
   "btc": {
     "connectForAddress": "解锁或连接您的 RougeChain 钱包以获取比特币存款地址。",
@@ -154,7 +159,8 @@
       "refunded": "已退款",
       "released": "已释放",
       "pending": "待处理"
-    }
+    },
+    "viewOnSolanaExplorer": "在 Solana Explorer 上查看"
   },
   "steps": {
     "checkingChain": "正在检查您的 Base 钱包网络…",
@@ -170,7 +176,8 @@
     "signingClaim": "正在签署领取请求…",
     "signingWithdrawal": "正在签署提取请求…",
     "submittingWithdrawal": "正在提交提取请求…",
-    "approvingToken": "正在授权 {{symbol}}…"
+    "approvingToken": "正在授权 {{symbol}}…",
+    "checkingSolana": "正在 Solana 上检查交易…"
   },
   "toasts": {
     "claimed": "领取成功！{{token}} 已铸造到您的 RougeChain 钱包。",
@@ -183,7 +190,10 @@
     "withdrawQueuedBtc": "提取请求已排队——BTC 中继器将向您的比特币地址发送 BTC。",
     "withdrawSubmittedXrge": "提取请求已提交！中继器将在 Base 上释放 XRGE。",
     "withdrawSubmittedEvm": "提取请求已提交！中继器将向您的 Base 地址发送 {{symbol}}。",
-    "depositSentAuto": "存款已发送。您的 {{token}} 将自动到账，通常需要几分钟——您可以离开此页面。"
+    "depositSentAuto": "存款已发送。您的 {{token}} 将自动到账，通常需要几分钟——您可以离开此页面。",
+    "claimedQsol": "充值已入账，qSOL 已在你的 RougeChain 钱包中。",
+    "solAlreadyCredited": "没有新的入账：该充值已入账，或低于最低金额。",
+    "withdrawQueuedSol": "提现已排队：跨链桥将把 SOL 发送到你的 Solana 地址。"
   },
   "errors": {
     "networkNotConfirmed": "网络未确认——为保护您的资金，跨链桥已禁用",
@@ -219,7 +229,11 @@
     "wrongChain": "您的 Base 钱包处于错误的网络（链 {{actual}}）；请切换到 {{chain}}（{{expected}}）后重试。",
     "rejected": "请求已在您的钱包中被拒绝",
     "approvalFailedToken": "{{symbol}} 授权在 Base 上失败或超时",
-    "depositReverted": "存款交易在 Base 上失败，因此没有存入任何资金。您可以重试。"
+    "depositReverted": "存款交易在 Base 上失败，因此没有存入任何资金。您可以重试。",
+    "solClaimFailed": "无法检查该充值",
+    "invalidSolSignature": "请输入有效的 Solana 交易签名",
+    "invalidSolAddress": "请输入有效的 Solana 地址",
+    "solBelowMinimum": "qSOL 最低提现金额为 {{min}} SOL（Solana 网络手续费会从付款中扣除）。"
   },
   "approve": {
     "txTitle": "批准 {{chain}} 交易",
@@ -256,5 +270,37 @@
     "mainnet": "Mainnet",
     "testnet": "Testnet"
   },
-  "unknownChain": "未知"
+  "unknownChain": "未知",
+  "sol": {
+    "connectForAddress": "解锁或连接你的 RougeChain 钱包以获取 Solana 充值地址。",
+    "received": "已到账：{{amount}} qSOL",
+    "nowInWallet": "你的 qSOL 已在 RougeChain 钱包中。",
+    "yourDepositAddress": "你的 Solana 充值地址",
+    "fetchingAddress": "正在获取你的充值地址…",
+    "tryAgain": "重试",
+    "depositQrAlt": "Solana 充值地址二维码",
+    "depositAddressLabel": "充值地址",
+    "sendFromAnyWallet": "从任意钱包或交易所发送 SOL，无需备注。转账在 Solana 上最终确认后（约一分钟），qSOL 会自动到账。",
+    "limitsAria": "Solana 充值限额",
+    "minimumDeposit": "最低充值",
+    "depositFee": "充值手续费",
+    "onlySol": "只能通过 Solana 网络发送 SOL。其他代币（USDC、其他 SPL 代币）以及低于 {{min}} SOL 的充值不会入账。",
+    "testClusterOnly": "测试网络：仅限 Solana {{cluster}}。请勿发送真实的 SOL。",
+    "addressWarmingUp": "正在准备你的充值地址，请稍后重试。",
+    "addressFetchFailed": "无法获取充值地址，请重试。",
+    "watching": "正在等待你的充值…",
+    "check": {
+      "title": "充值还没到账？",
+      "intro": "充值会自动入账。如果几分钟后仍未到账，请粘贴该笔 Solana 交易的签名，跨链桥会立即检查。",
+      "signatureLabel": "Solana 交易签名",
+      "signaturePlaceholder": "来自钱包或 Solana Explorer 的签名",
+      "checking": "正在检查…",
+      "button": "检查充值"
+    }
+  },
+  "solWithdraw": {
+    "feeAria": "Solana 提现手续费",
+    "networkFee": "Solana 网络手续费（估算）",
+    "feeNote": "付款的实际网络手续费会从你收到的 SOL 中扣除（最高 {{max}} SOL）。"
+  }
 }
