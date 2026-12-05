@@ -7,6 +7,7 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowDownUp, ArrowUpRight, Coins, Info, ShieldCheck } from "lucide-react";
 import { CopyText } from "../wallet/parts";
+import { OnrampPanel } from "../onramp/OnrampPanel";
 import "../swap/swap.css";
 
 /** XRGE on Base mainnet (same constant as apps/web pages/Buy.tsx `XRGE_BASE`). */
@@ -29,6 +30,7 @@ export default function Buy() {
             <p>{t("buy.intro")}</p>
           </div>
         </div>
+        <OnrampPanel />
         <div className="dex-buy">
           <section className="surface dex-panel">
             <h2 className="dex-with-icon">

@@ -131,9 +131,19 @@ interface Pool {
   reserve_b: number;
 }
 
-/** USD per RAW unit of each token with an XRGE pool (deepest pool wins) — apps/web's useTokenPrices. */
+/**
+ * Tokens redeemable 1:1 for US dollars, as USD per RAW unit. qUSDC is a receipt for USDC held in
+ * the bridge (6 decimals), so it is worth $1 whatever a thin pool implies.
+ */
+export const DOLLAR_PEGGED_USD: Readonly<Record<string, number>> = { qUSDC: 1e-6 };
+
+/**
+ * USD per RAW unit of each token with an XRGE pool (deepest pool wins) — apps/web's useTokenPrices,
+ * except that dollar-pegged tokens keep their peg and are never priced through a pool.
+ */
 export function poolPricesUsd(pools: Pool[], xrgeUsd: number): Record<string, number> {
   const out: Record<string, { price: number; liquidity: number }> = { XRGE: { price: xrgeUsd, liquidity: Infinity } };
+  for (const [token, price] of Object.entries(DOLLAR_PEGGED_USD)) out[token] = { price, liquidity: Infinity };
   for (const p of pools) {
     if (!(p.reserve_a > 0 && p.reserve_b > 0)) continue;
     const [token, priceInXrge, xrgeReserve] =

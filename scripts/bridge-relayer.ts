@@ -24,6 +24,8 @@
  *   BASE_CHAIN                   - "mainnet" or "sepolia" (default: sepolia)
  *   ROUGE_BRIDGE_ADDRESS         - RougeBridge contract (REQUIRED — startup refuses without a valid one)
  *   ROUGE_BRIDGE_OWNER           - Optional: expected RougeBridge owner if not the relayer key
+ *   ROUGE_BRIDGE_LEGACY_ADDRESS  - Optional: the bridge this one replaced. An id that bridge
+ *                                  accepted is never released from the current bridge.
  *   BRIDGE_USDC_ADDRESS          - Optional: must equal the built-in per-chain Base USDC address
  *   XRGE_BRIDGE_VAULT            - BridgeVault contract address
  *   BRIDGE_RELAYER_SECRET        - Secret for fulfillment auth
@@ -119,6 +121,11 @@ const AUTO_REFUND = autoRefundEnabled();
 const OBSERVE_ONLY = observeOnlyEnabled();
 // Optional expected RougeBridge owner (defaults to the relayer/custody account).
 const ROUGE_BRIDGE_OWNER = process.env.ROUGE_BRIDGE_OWNER;
+const ROUGE_BRIDGE_LEGACY_ADDRESS = (process.env.ROUGE_BRIDGE_LEGACY_ADDRESS || "").trim();
+if (ROUGE_BRIDGE_LEGACY_ADDRESS && !/^0x[0-9a-fA-F]{40}$/.test(ROUGE_BRIDGE_LEGACY_ADDRESS)) {
+  console.error("[relayer] ROUGE_BRIDGE_LEGACY_ADDRESS is set but is not an address — refusing to start.");
+  process.exit(1);
+}
 // Optional operator-supplied USDC address — must equal CHAIN_CONFIG.usdc (preflight).
 const BRIDGE_USDC_ADDRESS = process.env.BRIDGE_USDC_ADDRESS;
 // Watch Base for deposit events and auto-claim them on L1 (no browser claim needed).
@@ -629,6 +636,7 @@ async function main() {
         chainUsdc: chainCfg.usdc,
         vaultAddress: VAULT_ADDRESS,
         expectedOwner: ROUGE_BRIDGE_OWNER || account.address,
+        signer: account.address,
       },
     );
   } catch (e: any) {
@@ -790,6 +798,21 @@ async function main() {
       },
       getNonce: () => getNextNonce(publicClient, account.address),
       resetNonce: () => resetNonce(account.address),
+      executeTimelock: (requestId, nonce) =>
+        (OBSERVE_ONLY || !walletClient) ? observeRefuse("WOULD_RELEASE", `executeTimelock ${requestId}`) : walletClient.writeContract({
+          address: bridgeAddress!,
+          abi: ROUGE_BRIDGE_ABI,
+          functionName: "executeTimelock",
+          args: [requestId],
+          nonce,
+        }),
+      headTimestamp: async () => (await publicClient.getBlock({ blockTag: "latest" })).timestamp,
+      ...(ROUGE_BRIDGE_LEGACY_ADDRESS
+        ? {
+            legacyProcessedL1Txs: (l1TxId: Hex) =>
+              publicClient.readContract({ address: ROUGE_BRIDGE_LEGACY_ADDRESS as Hex, abi: ROUGE_BRIDGE_ABI, functionName: "processedL1Txs", args: [l1TxId] }) as Promise<boolean>,
+          }
+        : {}),
     },
     daemon: {
       fulfill: fulfillEthWithdrawal,

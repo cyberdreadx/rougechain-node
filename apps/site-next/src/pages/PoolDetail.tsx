@@ -11,7 +11,7 @@ import { Button, EmptyState, Metric } from "@rougechain/ui";
 import { AddressLink, Age, BlockLink, NetworkBadge, NotFoundState } from "../explorer/ui";
 import { useDexBalances, useEarnings, usePoolDetail, usePools, useRefreshAfterWrite, useSignState, useTokenImages, useUsdPrices } from "../swap/hooks";
 import type { Pool, PoolEvent } from "../swap/api";
-import { fmtPrice, humanizePrice, poolShare, spotPrice } from "../swap/amm";
+import { change24hPct, fmtPrice, humanizePrice, poolShare, spotPrice } from "../swap/amm";
 import { fmtAmount, fmtLp } from "../swap/amounts";
 import { EarningsRow, feePct, tvlText } from "../swap/PoolCard";
 import { PriceChart } from "../swap/PriceChart";
@@ -103,7 +103,7 @@ export default function PoolDetail() {
     );
 
   const current = series.length ? series[series.length - 1].price : spotPrice(p, side === "a");
-  const change = series.length > 1 && series[0].price ? ((series[series.length - 1].price - series[0].price) / series[0].price) * 100 : 0;
+  const change = change24hPct(series, Date.now());
   const [base, quote] = side === "a" ? [p.token_a, p.token_b] : [p.token_b, p.token_a];
   const lp = balances.data?.lp[p.pool_id] || 0;
   const canSign = sign.state === "ready";
@@ -150,7 +150,9 @@ export default function PoolDetail() {
               <h2 id="pool-chart">{t("detail.chart")}</h2>
               <p className="dex-price">
                 <strong className="mono">{fmtPrice(current)}</strong> <span className="muted">{t("detail.per", { quote, base })}</span>
-                {change !== 0 && <span className={`pill ${change >= 0 ? "ok" : "warning"}`}>{`${change >= 0 ? "+" : ""}${fmtNum(change, 2, { minimumFractionDigits: 2 })}%`}</span>}
+                {change !== null && change !== 0 && (
+                  <span className={`pill ${change >= 0 ? "ok" : "warning"}`}>{`${change >= 0 ? "+" : ""}${fmtNum(change, 2, { minimumFractionDigits: 2 })}% · 24h`}</span>
+                )}
               </p>
             </div>
             <div className="dex-chart-controls">

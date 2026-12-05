@@ -2,18 +2,18 @@
   "schema": 1,
   "network": "mainnet",
   "chain_id": "rougechain-mainnet-1",
-  "version": "1.6.14",
-  "released": "2026-12-03",
-  "source_commit": "0c7534b",
+  "version": "1.6.15",
+  "released": "2026-12-05",
+  "source_commit": "14ed402",
   "public_commit": null,
   "binary": {
-    "name": "quantum-vault-daemon-import-0c7534b",
-    "url": "https://api.rougechain.io/releases/quantum-vault-daemon-import-0c7534b",
+    "name": "quantum-vault-daemon-authority-14ed402",
+    "url": "https://api.rougechain.io/releases/quantum-vault-daemon-authority-14ed402",
     "mirrors": [
-      "https://github.com/cyberdreadx/rougechain-node/releases/download/v1.6.14/quantum-vault-daemon-import-0c7534b"
+      "https://github.com/cyberdreadx/rougechain-node/releases/download/v1.6.15/quantum-vault-daemon-authority-14ed402"
     ],
-    "sha256": "ab9d3e05d3eb8cf32b9bcb3ea1474ff3f564d747df9bb0b2492556aa786ada5c",
-    "size": 29562152
+    "sha256": "b45b0261e09df0407628612c8550785d7bad494838b2e412b1e7640092b8da13",
+    "size": 29556072
   },
   "cli": {
     "name": "rougechain-290d4a2",
@@ -95,6 +95,6 @@
       "height": 260
     }
   ],
-  "notes_url": "https://docs.rougechain.io/running-a-node/release-1.6.14.html",
+  "notes_url": "https://docs.rougechain.io/running-a-node/release-1.6.15.html",
   "min_installer_version": "2.0.0"
 }

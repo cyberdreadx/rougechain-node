@@ -8,12 +8,23 @@ import { poolShare } from "./amm";
 import { fmtAmount, fmtLp } from "./amounts";
 import { PairIcons } from "./parts";
 import { fmtNum } from "../i18n/format";
+import { DOLLAR_PEGGED_USD } from "../wallet/hooks";
 
 export function feePct(pool: Pick<Pool, "fee_rate">): string {
   return `${fmtNum((pool.fee_rate || 0.003) * 100, 1, { minimumFractionDigits: 1 })}%`;
 }
 
+/**
+ * Dollar value of what the pool holds. A pool's two sides are always worth the same AT THE POOL'S
+ * OWN PRICE, so when one side is a dollar token the pool is worth twice that side. Valuing the
+ * other side at an outside market price instead would overstate a pool whose price has drifted.
+ */
 export function tvlText(pool: Pool, usd: Record<string, number>): string {
+  const pegA = DOLLAR_PEGGED_USD[pool.token_a];
+  const pegB = DOLLAR_PEGGED_USD[pool.token_b];
+  if (pegA && pegB) return formatUsd(pool.reserve_a * pegA + pool.reserve_b * pegB);
+  if (pegB) return formatUsd(pool.reserve_b * pegB * 2);
+  if (pegA) return formatUsd(pool.reserve_a * pegA * 2);
   const pa = usd[pool.token_a];
   const pb = usd[pool.token_b];
   if (pa && pb) return formatUsd(pool.reserve_a * pa + pool.reserve_b * pb);

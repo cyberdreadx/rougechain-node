@@ -499,6 +499,91 @@ describe("timelock lifecycle (R1E)", () => {
     expect(f.calls.refund).toHaveLength(0);
     expect(f.calls.alerts).toHaveLength(0);
   });
+  it("poll: once the delay has passed the relayer sends executeTimelock, once, and never before", async () => {
+    const f = fake({ receiptLogs: [queuedLog(42n, 1000n)], timelock: { "42": ethRecord() } });
+    await processEvmWithdrawal(ethWithdrawal(), f.deps);
+    const sent: Array<{ id: bigint; nonce: number }> = [];
+    let now = 999n;
+    f.deps.chain.executeTimelock = async (id, nonce) => { sent.push({ id, nonce }); return TX_EXEC; };
+    f.deps.chain.headTimestamp = async () => now;
+    await pollQueuedWithdrawals(f.deps);
+    expect(sent).toHaveLength(0); // one second early
+    now = 1000n;
+    await pollQueuedWithdrawals(f.deps);
+    expect(sent).toEqual([{ id: 42n, nonce: 7 }]);
+    await pollQueuedWithdrawals(f.deps); // still unexecuted on-chain: no second send inside the re-send interval
+    expect(sent).toHaveLength(1);
+    expect(f.queued.get(queuedKey(CANON))?.status).toBe("queued");
+    expect(f.calls.fulfill).toHaveLength(0);
+    expect(f.calls.refund).toHaveLength(0);
+    expect(f.calls.reportFailure).toHaveLength(0);
+  });
+  it("poll: never executes a queued request that is cancelled, executed, or no longer binds", async () => {
+    for (const rec of [ethRecord({ cancelled: true }), ethRecord({ executed: true }), ethRecord({ amount: 1n })]) {
+      const f = fake({ receiptLogs: [queuedLog(42n, 1000n)], timelock: { "42": ethRecord() } });
+      await processEvmWithdrawal(ethWithdrawal(), f.deps);
+      let sent = 0;
+      f.deps.chain.executeTimelock = async () => { sent++; return TX_EXEC; };
+      f.deps.chain.headTimestamp = async () => 5000n;
+      f.deps.chain.timelockQueue = async () => rec;
+      await pollQueuedWithdrawals(f.deps);
+      expect(sent).toBe(0);
+    }
+  });
+  it("poll: a failing executeTimelock alerts, is not retried at once, and never refunds", async () => {
+    const f = fake({ receiptLogs: [queuedLog(42n, 1000n)], timelock: { "42": ethRecord() }, autoRefund: true });
+    await processEvmWithdrawal(ethWithdrawal(), f.deps);
+    let tries = 0;
+    f.deps.chain.executeTimelock = async () => { tries++; throw new Error("QueuedByPreviousRelayer"); };
+    f.deps.chain.headTimestamp = async () => 5000n;
+    await pollQueuedWithdrawals(f.deps);
+    await pollQueuedWithdrawals(f.deps);
+    expect(tries).toBe(1);
+    expect(f.calls.alerts.some((a) => a.startsWith("execute-failed:"))).toBe(true);
+    expect(f.calls.refund).toHaveLength(0);
+    expect(f.calls.reportFailure).toHaveLength(0);
+    expect(f.queued.get(queuedKey(CANON))?.status).toBe("queued");
+  });
+  it("poll: observation mode never sends executeTimelock", async () => {
+    const f = fake({ receiptLogs: [queuedLog(42n, 1000n)], timelock: { "42": ethRecord() } });
+    await processEvmWithdrawal(ethWithdrawal(), f.deps);
+    let sent = 0;
+    f.deps.chain.executeTimelock = async () => { sent++; return TX_EXEC; };
+    f.deps.chain.headTimestamp = async () => 5000n;
+    f.deps.observeOnly = true;
+    await pollQueuedWithdrawals(f.deps);
+    expect(sent).toBe(0);
+  });
+  it("poll: alerts on a queued request the relayer has no record of, not on its own or on finished ones", async () => {
+    const f = fake({
+      receiptLogs: [queuedLog(42n, 1000n)],
+      queuedRequestIds: [42n, 43n, 44n, 45n],
+      timelock: { "42": ethRecord(), "43": ethRecord({ to: OTHER_RECIPIENT }), "44": ethRecord({ executed: true }), "45": ethRecord({ cancelled: true }) },
+    });
+    await processEvmWithdrawal(ethWithdrawal(), f.deps);
+    await pollQueuedWithdrawals(f.deps);
+    const unknown = f.calls.alerts.filter((a) => a.startsWith("unknown-queued:"));
+    expect(unknown).toHaveLength(1);
+    expect(unknown[0]).toContain("requestId=43");
+  });
+  it("an id the previous bridge accepted is never released from the current one", async () => {
+    const f = fake();
+    f.deps.chain.legacyProcessedL1Txs = async () => true;
+    expect(await processEvmWithdrawal(ethWithdrawal(), f.deps)).toBe("skipped_legacy_processed");
+    expect(f.calls.releaseETH).toHaveLength(0);
+    expect(f.calls.refund).toHaveLength(0);
+    expect(f.calls.reportFailure).toHaveLength(0);
+    expect(f.calls.alerts.some((a) => a.startsWith("legacy-processed:"))).toBe(true);
+    // unreadable → no release this poll; clean → released as normal
+    const g = fake();
+    g.deps.chain.legacyProcessedL1Txs = async () => { throw new Error("rpc"); };
+    expect(await processEvmWithdrawal(ethWithdrawal(), g.deps)).toBe("skipped_rpc");
+    expect(g.calls.releaseETH).toHaveLength(0);
+    const h = fake({ receiptLogs: [releaseEthLog()] });
+    h.deps.chain.legacyProcessedL1Txs = async () => false;
+    await processEvmWithdrawal(ethWithdrawal(), h.deps);
+    expect(h.calls.releaseETH).toHaveLength(1);
+  });
   it("poll: executed + verified BridgeRelease in the execution tx → Paid, fulfilled ONCE with the execution tx hash", async () => {
     const f = fake({
       receiptLogs: [queuedLog(42n, 1000n)],
@@ -706,7 +791,7 @@ describe("queued-state persistence (R1E §3)", () => {
 
 describe("preflight (R1D §11)", () => {
   const VAULT = "0x4444444444444444444444444444444444444444";
-  function client(o: Partial<{ chainId: number; code: Record<string, Hex>; owner: string; paused: boolean; usdcSupported: boolean; throwOn: string }> = {}) {
+  function client(o: Partial<{ chainId: number; code: Record<string, Hex>; owner: string; paused: boolean; usdcSupported: boolean; throwOn: string; relayer: string; relayerError: string }> = {}) {
     const code = o.code ?? { [BRIDGE.toLowerCase()]: "0x6001", [VAULT.toLowerCase()]: "0x6002" };
     return {
       getChainId: async () => o.chainId ?? 8453,
@@ -715,6 +800,7 @@ describe("preflight (R1D §11)", () => {
         if (o.throwOn === functionName) throw new Error("rpc");
         switch (functionName) {
           case "owner": return o.owner ?? SIGNER;
+          case "relayer": if (o.relayer === undefined) throw new Error(o.relayerError ?? "execution reverted"); return o.relayer; // RougeBridge has no relayer()
           case "paused": return o.paused ?? false;
           case "supportedTokens": return (o.usdcSupported ?? true) && String(args[0]).toLowerCase() === USDC.toLowerCase();
           default: throw new Error(`unexpected ${functionName}`);
@@ -744,6 +830,22 @@ describe("preflight (R1D §11)", () => {
     await expect(preflight(client(), { ...cfg, vaultAddress: "bogus" }, quiet)).rejects.toThrow(/XRGE_BRIDGE_VAULT/);
     await expect(preflight(client({ throwOn: "paused" }), cfg, quiet)).rejects.toThrow(/rpc/);
   });
+  it("split-role bridge (RougeBridgeV2): the signer must be the relayer and must not be the owner", async () => {
+    const SAFE = "0x5555555555555555555555555555555555555555";
+    const v2 = { ...cfg, signer: SIGNER };
+    expect((await preflight(client({ relayer: SIGNER, owner: SAFE }), v2, quiet)).owner).toBe(SAFE);
+    expect((await preflight(client({ relayer: SIGNER.toLowerCase(), owner: SAFE }), v2, quiet)).chainId).toBe(8453);
+    await expect(preflight(client({ relayer: OTHER_RECIPIENT, owner: SAFE }), v2, quiet)).rejects.toThrow(/relayer/);
+    await expect(preflight(client({ relayer: SIGNER, owner: SIGNER }), v2, quiet)).rejects.toThrow(/hot key/);
+    await expect(preflight(client({ relayer: SIGNER, owner: SAFE }), cfg, quiet)).rejects.toThrow(/relayer/); // signer not supplied
+    // A bridge without relayer() whose owner is not this signer still refuses.
+    await expect(preflight(client({ owner: SAFE }), v2, quiet)).rejects.toThrow(/owner/);
+    // A network error reading relayer() is not "no relayer role": refuse, even when the configured
+    // owner matches (ROUGE_BRIDGE_OWNER set to the multisig).
+    await expect(preflight(client({ owner: SAFE, relayerError: "fetch failed" }), { ...v2, expectedOwner: SAFE }, quiet)).rejects.toThrow(/could not read RougeBridge relayer/);
+    await expect(preflight(client({ relayer: "0x12", owner: SAFE }), v2, quiet)).rejects.toThrow(/relayer\(\) returned/);
+  });
+
   it("missing ROUGE_BRIDGE_ADDRESS fails preflight regardless of any env var (no carve-out, no bypass)", async () => {
     const saved = { ...process.env };
     try {
@@ -907,7 +1009,10 @@ describe("observation mode — zero writes", () => {
   it("preflight and the bridge-health gate still execute normally in observation mode", async () => {
     const client = {
       getChainId: async () => 8453, getCode: async () => "0x6001" as Hex,
-      readContract: async ({ functionName }: any) => functionName === "owner" ? SIGNER : functionName === "paused" ? false : true,
+      readContract: async ({ functionName }: any) => {
+        if (functionName === "relayer") throw new Error("execution reverted"); // RougeBridge has no relayer()
+        return functionName === "owner" ? SIGNER : functionName === "paused" ? false : true;
+      },
     };
     const r = await preflight(client as any, { expectedChainId: 8453, bridgeAddress: BRIDGE, configuredUsdc: undefined, chainUsdc: USDC, vaultAddress: undefined, expectedOwner: SIGNER }, () => {});
     expect(r).toEqual({ paused: false, owner: SIGNER, chainId: 8453 });

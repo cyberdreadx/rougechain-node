@@ -69,6 +69,30 @@ export function humanizePrice(raw: number, tokenA: string, tokenB: string, isAin
 }
 
 /** Spot price of A in B (or B in A) from current reserves, humanized. */
+const DAY_MS = 24 * 60 * 60 * 1000;
+const tsMs = (ts: number) => (ts < 1e12 ? ts * 1000 : ts);
+
+/**
+ * Percent price change over the last 24 hours, or null when it cannot be stated: the baseline is
+ * the last point at or before 24 hours ago, else the earliest point inside the window. Measuring
+ * from a pool's very first snapshot instead produces absurd figures on a pool that started at a
+ * throwaway price.
+ */
+export function change24hPct(points: { timestamp: number; price: number }[], nowMs: number): number | null {
+  if (points.length < 2) return null;
+  const sorted = [...points].sort((a, b) => tsMs(a.timestamp) - tsMs(b.timestamp));
+  const last = sorted[sorted.length - 1];
+  const cutoff = nowMs - DAY_MS;
+  let base = sorted[0];
+  for (const p of sorted) {
+    if (tsMs(p.timestamp) <= cutoff) base = p;
+    else break;
+  }
+  if (base === last || !(base.price > 0) || !(last.price > 0)) return null;
+  const pct = ((last.price - base.price) / base.price) * 100;
+  return Number.isFinite(pct) ? pct : null;
+}
+
 export function spotPrice(pool: PoolReserves, isAinB: boolean): number {
   if (!pool.reserve_a || !pool.reserve_b) return 0;
   const raw = isAinB ? pool.reserve_b / pool.reserve_a : pool.reserve_a / pool.reserve_b;

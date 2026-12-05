@@ -629,6 +629,38 @@ impl SocialStore {
         Ok(Self::read_counter(&reply_counts, post_id.as_bytes()))
     }
 
+    /// Replies in the whole conversation under a post: comments plus replies to
+    /// those comments, any depth. Walks the reply index breadth-first, capped so
+    /// a huge thread can't make one stats call expensive.
+    pub fn get_thread_reply_count(&self, post_id: &str) -> Result<u64, String> {
+        const CAP: u64 = 5_000;
+        let reply_idx = self.reply_idx_tree()?;
+        let posts = self.posts_tree()?;
+        let mut queue = std::collections::VecDeque::from([post_id.to_string()]);
+        let mut seen = std::collections::HashSet::new();
+        let mut total = 0u64;
+        while let Some(id) = queue.pop_front() {
+            let prefix = format!("{}:", id);
+            for entry in reply_idx.scan_prefix(prefix.as_bytes()) {
+                let (_, v) = entry.map_err(|e| e.to_string())?;
+                let child = String::from_utf8_lossy(&v).to_string();
+                if !seen.insert(child.clone()) {
+                    continue;
+                }
+                // Deleted replies stay in the index: don't count them, but keep
+                // walking so replies under them still count.
+                if posts.contains_key(child.as_bytes()).map_err(|e| e.to_string())? {
+                    total += 1;
+                }
+                if total >= CAP {
+                    return Ok(total);
+                }
+                queue.push_back(child);
+            }
+        }
+        Ok(total)
+    }
+
     // ── Reposts ─────────────────────────────────────────────
 
     /// Toggle repost: returns (reposted_now, new_total)
@@ -667,6 +699,7 @@ impl SocialStore {
         let likes = self.get_like_count(post_id)?;
         let reposts = self.get_repost_count(post_id)?;
         let replies = self.get_reply_count(post_id)?;
+        let thread_replies = self.get_thread_reply_count(post_id)?;
         let liked = match viewer_pubkey {
             Some(pk) => self.is_liked(post_id, pk)?,
             None => false,
@@ -679,6 +712,7 @@ impl SocialStore {
             "likes": likes,
             "reposts": reposts,
             "replies": replies,
+            "threadReplies": thread_replies,
             "liked": liked,
             "reposted": reposted,
         }))
@@ -790,6 +824,27 @@ mod likers_feed_tests {
         s.toggle_like("post-1", "erin").unwrap();
         assert_eq!(s.get_likers("post-1", 1, 0).unwrap().len(), 1);
         assert_eq!(s.get_likers("post-1", 50, 1).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn thread_reply_count_includes_nested_replies() {
+        let (s, dir) = store();
+        let post = s.create_post("alice", "post", None).unwrap();
+        let c1 = s.create_post("bob", "comment 1", Some(&post.id)).unwrap();
+        s.create_post("carol", "comment 2", Some(&post.id)).unwrap();
+        let r1 = s.create_post("alice", "reply to c1", Some(&c1.id)).unwrap();
+        s.create_post("bob", "reply to reply", Some(&r1.id)).unwrap();
+        s.create_post("dave", "other post", None).unwrap();
+
+        assert_eq!(s.get_reply_count(&post.id).unwrap(), 2); // direct only
+        assert_eq!(s.get_thread_reply_count(&post.id).unwrap(), 4); // whole thread
+        assert_eq!(s.get_thread_reply_count(&c1.id).unwrap(), 2);
+        let stats = s.get_post_stats(&post.id, None).unwrap();
+        assert_eq!(stats["threadReplies"], 4);
+        // deleting a comment drops it from the count; its replies still count
+        s.delete_post(&c1.id, "bob").unwrap();
+        assert_eq!(s.get_thread_reply_count(&post.id).unwrap(), 3);
         let _ = std::fs::remove_dir_all(dir);
     }
 

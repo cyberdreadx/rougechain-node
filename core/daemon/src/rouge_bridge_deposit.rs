@@ -288,6 +288,38 @@ mod tests {
         assert!(verify_rouge_bridge_deposit(&receipt("0x1", vec![eth_log(BRIDGE, WEI_PER_QETH_UNIT, "")]), DepositAsset::Eth, BRIDGE, USDC).unwrap_err().contains("empty"));
     }
 
+    /// A real receipt of `DepositForwarderFactory.sweep` (contracts/contracts/DepositForwarder.sol),
+    /// captured from a local chain: the on-ramp deposit path. The depositor is the buyer's personal
+    /// deposit address (a contract), and the receipt also carries two USDC `Approval` logs and the
+    /// factory's own `Swept` log. It must verify exactly like a deposit made from a wallet.
+    #[test]
+    fn a_deposit_forwarder_sweep_receipt_is_a_valid_qusdc_deposit() {
+        let receipt: serde_json::Value = serde_json::from_str(include_str!("testdata/forwarder_sweep_receipt.json")).unwrap();
+        let (bridge, usdc) = ("0x5FbDB2315678afecb367f032d93F642f64180aa3", "0x036CbD53842c5426634e7929541eC2318f3dCF7e");
+        let d = verify_rouge_bridge_deposit(&receipt, DepositAsset::Usdc, bridge, usdc).unwrap();
+        assert_eq!((d.mint_symbol, d.l1_units, d.amount_base), ("qUSDC", 48_750_000, 48_750_000));
+        assert_eq!(d.sender, "0x7388ce09a5bc0b1e8e6cf32d27a5445833c4c5fe"); // the deposit address, not the sweeper
+        assert_eq!(d.rougechain_pubkey, "5a".repeat(1952)); // the full ML-DSA-65 key, byte for byte
+        // Not an ETH deposit, and not a deposit into any other bridge or of any other token.
+        assert!(verify_rouge_bridge_deposit(&receipt, DepositAsset::Eth, bridge, usdc).is_err());
+        assert!(verify_rouge_bridge_deposit(&receipt, DepositAsset::Usdc, "0x000000000000000000000000000000000000dead", usdc).is_err());
+        assert!(verify_rouge_bridge_deposit(&receipt, DepositAsset::Usdc, bridge, USDC).is_err());
+    }
+
+    /// A real sweep on Base Sepolia (tx 0xd09f59b3…5b96, block 67121148) through the real USDC
+    /// contract, which also emits two Approval events the local stand-in does not.
+    #[test]
+    fn a_real_base_sepolia_forwarder_sweep_receipt_is_a_valid_qusdc_deposit() {
+        let receipt: serde_json::Value = serde_json::from_str(include_str!("testdata/forwarder_sweep_receipt_base_sepolia.json")).unwrap();
+        let (bridge, usdc) = ("0xf4577F8E5348c029d9cBAf5D31449B75C6686Df4", "0x036CbD53842c5426634e7929541eC2318f3dCF7e");
+        let d = verify_rouge_bridge_deposit(&receipt, DepositAsset::Usdc, bridge, usdc).unwrap();
+        assert_eq!((d.mint_symbol, d.l1_units, d.amount_base), ("qUSDC", 20_000_000, 20_000_000));
+        assert_eq!(d.sender, "0x51131d40bfcf2027eea0fe695471f6cb45da5777"); // the deposit address, not the sweeper
+        assert_eq!(d.rougechain_pubkey, "5a".repeat(1952));
+        assert!(verify_rouge_bridge_deposit(&receipt, DepositAsset::Eth, bridge, usdc).is_err());
+        assert!(verify_rouge_bridge_deposit(&receipt, DepositAsset::Usdc, "0x000000000000000000000000000000000000dead", usdc).is_err());
+    }
+
     #[test]
     fn qusdc_is_one_to_one_in_base_units_and_requires_the_matching_usdc_transfer() {
         let good = receipt("0x1", vec![transfer_log(USDC, SENDER, BRIDGE, 1_000_000), erc_log(BRIDGE, USDC, 1_000_000, PUBKEY)]);

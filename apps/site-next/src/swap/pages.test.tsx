@@ -274,11 +274,12 @@ describe("pools", () => {
 
 describe("pool detail and buy", () => {
   it("shows reserves, stats, the price chart and history", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
     node(null, {
       "/pool/XRGE-qUSDC/prices": () => ({
         prices: [
-          { pool_id: "XRGE-qUSDC", timestamp: 1_700_000_000, block_height: 1, reserve_a: 10_000, reserve_b: 20_000_000_000, price_a_in_b: 2_000_000, price_b_in_a: 0.0000005 },
-          { pool_id: "XRGE-qUSDC", timestamp: 1_700_000_600, block_height: 2, reserve_a: 10_000, reserve_b: 22_000_000_000, price_a_in_b: 2_200_000, price_b_in_a: 0.00000045 },
+          { pool_id: "XRGE-qUSDC", timestamp: nowSec - 7200, block_height: 1, reserve_a: 10_000, reserve_b: 20_000_000_000, price_a_in_b: 2_000_000, price_b_in_a: 0.0000005 },
+          { pool_id: "XRGE-qUSDC", timestamp: nowSec - 600, block_height: 2, reserve_a: 10_000, reserve_b: 22_000_000_000, price_a_in_b: 2_200_000, price_b_in_a: 0.00000045 },
         ],
       }),
       "/pool/XRGE-qUSDC/events": () => ({
@@ -291,7 +292,7 @@ describe("pool detail and buy", () => {
     expect(await screen.findByRole("heading", { level: 1, name: /XRGE\/qUSDC/ })).toBeInTheDocument();
     expect(screen.getByText("42")).toBeInTheDocument();
     await waitFor(() => expect(document.querySelector(".dex-price strong")).toHaveTextContent("2.2")); // last price, qUSDC per XRGE, humanized
-    expect(screen.getByText("+10.00%")).toBeInTheDocument();
+    expect(screen.getByText("+10.00% · 24h")).toBeInTheDocument(); // change over the last 24 hours, labelled as such
     expect(screen.getByRole("img", { name: /Price/ })).toBeInTheDocument();
     expect(await screen.findByText("Swap 5 XRGE → 9.95 qUSDC")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Swap this pair/ })).toHaveAttribute("href", "/swap?tokenIn=XRGE&tokenOut=qUSDC");

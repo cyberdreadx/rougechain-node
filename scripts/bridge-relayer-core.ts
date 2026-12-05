@@ -110,10 +110,12 @@ export function owedAmount(asset: EvmAsset, amountUnits: number | bigint): bigin
 export const ROUGE_BRIDGE_ABI = parseAbi([
   "function releaseETH(address to, uint256 amount, bytes32 l1TxId) external",
   "function releaseERC20(address token, address to, uint256 amount, bytes32 l1TxId) external",
+  "function executeTimelock(uint256 requestId) external",
   "function processedL1Txs(bytes32) external view returns (bool)",
   "function timelockQueue(uint256) external view returns (address token, address to, uint256 amount, bytes32 l1TxId, uint256 executeAfter, bool executed, bool cancelled)",
   "function getTimelockQueueLength() external view returns (uint256)",
   "function owner() external view returns (address)",
+  "function relayer() external view returns (address)",
   "function paused() external view returns (bool)",
   "function guardian() external view returns (address)",
   "function supportedTokens(address) external view returns (bool)",
@@ -491,6 +493,8 @@ export interface PreflightConfig {
   vaultAddress: string | undefined;
   /** the relayer account, or ROUGE_BRIDGE_OWNER when a separate owner is configured */
   expectedOwner: string;
+  /** the relayer's own signing account; required for a split-role bridge (RougeBridgeV2) */
+  signer?: string;
 }
 
 export class PreflightError extends Error {
@@ -498,6 +502,16 @@ export class PreflightError extends Error {
     super(`[preflight] ${message}`);
     this.name = "PreflightError";
   }
+}
+
+/** True when a read failed because the contract reverted or has no such function (not a network error). */
+export function isContractRevert(e: unknown): boolean {
+  for (let x: any = e, i = 0; x && i < 6; x = x.cause, i++) {
+    const name = String(x.name ?? "");
+    if (name === "ContractFunctionRevertedError" || name === "ContractFunctionZeroDataError") return true;
+    if (/execution reverted|returned no data/i.test(String(x.shortMessage ?? x.message ?? ""))) return true;
+  }
+  return false;
 }
 
 function hasCode(code: Hex | undefined | null): boolean {
@@ -530,10 +544,32 @@ export async function preflight(
   log(`[preflight] RougeBridge code present at ${bridge}`);
 
   const owner = String(await client.readContract({ address: bridge, abi: ROUGE_BRIDGE_ABI, functionName: "owner" }));
-  if (!sameAddress(owner, cfg.expectedOwner)) {
-    throw new PreflightError(`RougeBridge owner ${owner} != operational signer/owner ${cfg.expectedOwner}`);
+  // RougeBridgeV2 has a separate relayer role; RougeBridge has no relayer() and the call reverts.
+  let bridgeRelayer: string | null = null;
+  try {
+    const r = String(await client.readContract({ address: bridge, abi: ROUGE_BRIDGE_ABI, functionName: "relayer" }));
+    if (!isEvmAddress(r)) throw new PreflightError(`RougeBridge relayer() returned ${r}`);
+    bridgeRelayer = r;
+  } catch (e: any) {
+    if (e instanceof PreflightError) throw e;
+    // Only the contract itself saying "no such function" means a bridge without the role. A
+    // network error must not be mistaken for that.
+    if (!isContractRevert(e)) throw new PreflightError(`could not read RougeBridge relayer(): ${String(e?.message || e).split("\n")[0]}`);
   }
-  log(`[preflight] RougeBridge owner ${owner} matches operational config`);
+  if (bridgeRelayer !== null) {
+    if (!cfg.signer || !sameAddress(bridgeRelayer, cfg.signer)) {
+      throw new PreflightError(`RougeBridge relayer ${bridgeRelayer} != this relayer's signer ${cfg.signer ?? "unset"}`);
+    }
+    if (sameAddress(owner, cfg.signer)) {
+      throw new PreflightError(`RougeBridge owner ${owner} is the relayer's hot key — the owner must be the multisig`);
+    }
+    log(`[preflight] RougeBridge relayer ${bridgeRelayer} is this signer; owner ${owner} is separate`);
+  } else {
+    if (!sameAddress(owner, cfg.expectedOwner)) {
+      throw new PreflightError(`RougeBridge owner ${owner} != operational signer/owner ${cfg.expectedOwner}`);
+    }
+    log(`[preflight] RougeBridge owner ${owner} matches operational config`);
+  }
 
   const paused = Boolean(await client.readContract({ address: bridge, abi: ROUGE_BRIDGE_ABI, functionName: "paused" }));
   log(`[preflight] RougeBridge paused=${paused}${paused ? " — releases will revert until unpaused" : ""}`);
@@ -591,6 +627,19 @@ export interface EvmChainDeps {
   findTimelockCancelled(requestId: bigint): Promise<boolean>;
   getNonce(): Promise<number>;
   resetNonce(): void;
+  /**
+   * Pay a queued release whose delay has passed (`executeTimelock`). With `headTimestamp`, lets
+   * the relayer finish queued payouts itself; without them a queued payout waits for a manual
+   * execution, as before.
+   */
+  executeTimelock?(requestId: bigint, nonce: number): Promise<Hex>;
+  /** timestamp (seconds) of the chain head the bridge would see now */
+  headTimestamp?(): Promise<bigint>;
+  /**
+   * `processedL1Txs(id)` on the bridge this one replaced, if one is configured. An id the old
+   * bridge accepted must never be released from the new bridge.
+   */
+  legacyProcessedL1Txs?(l1TxId: Hex): Promise<boolean>;
 }
 
 export interface DaemonDeps {
@@ -618,7 +667,16 @@ export interface EvmPayoutDeps {
   fulfillConfirmations?: number;
   /** BRIDGE_OBSERVE_ONLY: read-only reconciliation + logging; every mutation refuses. */
   observeOnly?: boolean;
+  /** when executeTimelock was last sent per requestId (ms); in-memory, to space out re-sends */
+  executeSentAt?: Map<string, number>;
+  /** when the bridge queue was last checked for requests this relayer does not know (ms) */
+  unknownQueueCheckedAt?: { at: number };
 }
+
+/** Do not re-send executeTimelock for the same request more often than this. */
+export const EXECUTE_RESEND_MS = 10 * 60_000;
+/** How often to look for queued requests this relayer did not make. */
+export const UNKNOWN_QUEUE_CHECK_MS = 5 * 60_000;
 
 export type PayoutOutcome =
   | "awaiting_confirmations"
@@ -634,6 +692,7 @@ export type PayoutOutcome =
   | "skipped_no_bridge"
   | "skipped_queued"
   | "skipped_rpc"
+  | "skipped_legacy_processed"
   | "fulfill_api_failed"
   | "failed"
   | "refunded";
@@ -1039,6 +1098,22 @@ export async function processEvmWithdrawal(w: NormalizedEvmWithdrawal, deps: Evm
     return applyReconciliation(w, exp, r, deps, "pre-release check");
   }
 
+  // After a bridge replacement the new bridge has never seen the ids the old one accepted. An id
+  // the old bridge paid or queued must not be paid again from the new one.
+  if (deps.chain.legacyProcessedL1Txs) {
+    let onLegacy: boolean;
+    try {
+      onLegacy = await deps.chain.legacyProcessedL1Txs(canonicalId);
+    } catch (e: any) {
+      deps.warn(`[${label}] legacy-bridge processedL1Txs read failed for ${w.tx_id} (${e?.message || e}) — not releasing this poll`);
+      return "skipped_rpc";
+    }
+    if (onLegacy) {
+      await deps.alert(`legacy-processed:${w.tx_id}`, `${label} ${short(w.tx_id)} was already accepted by the PREVIOUS bridge — NOT releasing from the current bridge. Manual review: confirm the old payout and mark it fulfilled.`);
+      return "skipped_legacy_processed";
+    }
+  }
+
   // Submit the release (bounded retries; re-check processedL1Txs before every re-send).
   let hash: Hex | undefined;
   let lastErr = "";
@@ -1214,7 +1289,65 @@ export async function pollQueuedWithdrawals(deps: EvmPayoutDeps): Promise<void> 
       }
       continue;
     }
-    // active queue: wait — no retry, no failure counter, no refund
+    // Active queue. The bridge pays a queued release only when asked, so once the delay has
+    // passed, ask. The record was just read at the confirmed head and binds to this withdrawal
+    // (recipient, amount, asset, id) and is neither executed nor cancelled. The next poll sees
+    // `executed` and fulfills with the execution tx. No failure counter, no refund.
+    await maybeExecuteTimelock(deps, rec, requestId, expected.executeAfter, label);
+  }
+  await alertUnknownQueuedRequests(deps);
+}
+
+async function maybeExecuteTimelock(deps: EvmPayoutDeps, rec: QueuedRecord, requestId: bigint, executeAfter: bigint, label: string): Promise<void> {
+  const { executeTimelock, headTimestamp } = deps.chain;
+  if (!executeTimelock || !headTimestamp) return;
+  let now: bigint;
+  try {
+    now = await headTimestamp();
+  } catch (e: any) {
+    deps.warn(`[${label}] queued ${rec.stored_tx_id}: head time read failed: ${e?.message || e}`);
+    return;
+  }
+  if (now < executeAfter) return;
+  const sentAt = (deps.executeSentAt ??= new Map());
+  const last = sentAt.get(rec.request_id);
+  if (last !== undefined && Date.now() - last < EXECUTE_RESEND_MS) return;
+  sentAt.set(rec.request_id, Date.now()); // set before sending: a failing send is not retried in a tight loop
+  try {
+    const hash = await executeTimelock(requestId, await deps.chain.getNonce());
+    deps.log(`[${label}] queued ${rec.stored_tx_id}: delay passed, executeTimelock(${requestId}) sent ${hash}`);
+  } catch (e: any) {
+    deps.chain.resetNonce();
+    await deps.alert(`execute-failed:${rec.stored_tx_id}`, `${label} ${short(rec.stored_tx_id)} queued requestId=${requestId} is due but executeTimelock failed (${String(e?.message || e).split("\n")[0]}) — will retry; if the relayer was replaced since it was queued, the bridge owner must execute it`);
+  }
+}
+
+/**
+ * A queued request this relayer has no record of was not made by this relayer's process: either
+ * its state file was lost or someone else holds the relayer key. Either way a person must look
+ * before the delay passes.
+ */
+async function alertUnknownQueuedRequests(deps: EvmPayoutDeps): Promise<void> {
+  const tick = (deps.unknownQueueCheckedAt ??= { at: 0 });
+  if (Date.now() - tick.at < UNKNOWN_QUEUE_CHECK_MS) return;
+  tick.at = Date.now();
+  const known = new Set([...deps.queued.values()].map((r) => r.request_id).filter((x) => x !== ""));
+  let ids: bigint[];
+  try {
+    ids = await deps.chain.findQueuedRequestIds();
+  } catch (e: any) {
+    deps.warn(`[EVM] unknown-queue check: TimelockQueued scan failed: ${e?.message || e}`);
+    return;
+  }
+  for (const id of ids) {
+    if (known.has(id.toString())) continue;
+    try {
+      const r = await deps.chain.timelockQueue(id);
+      if (r.executed || r.cancelled) continue;
+      await deps.alert(`unknown-queued:${id}`, `RougeBridge has a queued release requestId=${id} (${r.amount} of ${r.token} → ${r.to}) that this relayer has no record of — if nobody recognises it, PAUSE the bridge and cancel it before it matures`);
+    } catch (e: any) {
+      deps.warn(`[EVM] unknown-queue check: timelockQueue(${id}) read failed: ${e?.message || e}`);
+    }
   }
 }
 
