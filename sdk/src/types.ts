@@ -889,7 +889,8 @@ export interface ContractAttach {
 /** An attachment as it is signed and sent to the node. */
 export interface NormalizedContractAttach {
   symbol: string;
-  amount: number;
+  /** `number` up to Number.MAX_SAFE_INTEGER, `bigint` above it (signed as exact JSON digits). */
+  amount: number | bigint;
 }
 
 export interface ExecuteContractOptions {

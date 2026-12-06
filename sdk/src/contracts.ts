@@ -1,5 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2.js";
-import { signTransaction, serializePayload, applyChainId } from "./signer.js";
+import { signTransaction, serializePayload, applyChainId, stringifyJson } from "./signer.js";
 import { bytesToHex, generateNonce } from "./utils.js";
 import type { RougeChain } from "./client.js";
 import type {
@@ -180,11 +180,14 @@ function toBigIntStrict(v: bigint | number | string, what: string): bigint {
   throw new Error(`${what} must be an integer, got ${JSON.stringify(v)}`);
 }
 
-const MAX_ATTACH = BigInt(Number.MAX_SAFE_INTEGER);
+/** The node reads attach.amount as a u64. */
+const MAX_ATTACH = 18_446_744_073_709_551_615n;
 
 /**
  * Validate an attachment and normalize it to what is signed: an upper-cased symbol and a
- * positive integer amount that fits a JSON number exactly (≤ `Number.MAX_SAFE_INTEGER`).
+ * positive integer amount (≤ u64::MAX). Amounts up to `Number.MAX_SAFE_INTEGER` come back as a
+ * `number` (unchanged wire format); larger ones as a `bigint`, which `serializePayload` and the
+ * SDK's POST bodies write as exact JSON digits.
  * Throws a descriptive error otherwise.
  */
 export function normalizeContractAttach(attach: ContractAttach): NormalizedContractAttach {
@@ -201,7 +204,7 @@ export function normalizeContractAttach(attach: ContractAttach): NormalizedContr
     if (!Number.isInteger(raw)) {
       throw new Error(`attach.amount must be an integer (${symbol === "XRGE" ? "quanta — use xrgeToQuanta()" : "raw token units"}), got ${raw}`);
     }
-    if (!Number.isSafeInteger(raw)) throw new Error(`attach.amount ${raw} exceeds Number.MAX_SAFE_INTEGER`);
+    if (!Number.isSafeInteger(raw)) throw new Error(`attach.amount ${raw} is not a safe integer; pass a bigint or a decimal string for amounts above ${Number.MAX_SAFE_INTEGER}`);
     amount = BigInt(raw);
   } else if (typeof raw === "string" && /^\d+$/.test(raw.trim())) {
     amount = BigInt(raw.trim());
@@ -209,10 +212,8 @@ export function normalizeContractAttach(attach: ContractAttach): NormalizedContr
     throw new Error(`attach.amount must be a positive integer (${symbol === "XRGE" ? "quanta — use xrgeToQuanta()" : "raw token units"}), got ${JSON.stringify(raw)}`);
   }
   if (amount <= 0n) throw new Error("attach.amount must be greater than 0");
-  if (amount > MAX_ATTACH) {
-    throw new Error(`attach.amount ${amount} exceeds Number.MAX_SAFE_INTEGER (${Number.MAX_SAFE_INTEGER}); the node needs it as an exact JSON integer`);
-  }
-  return { symbol, amount: Number(amount) };
+  if (amount > MAX_ATTACH) throw new Error(`attach.amount ${amount} exceeds u64::MAX`);
+  return { symbol, amount: amount <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(amount) : amount };
 }
 
 function normAddr(addr: string): string {
@@ -648,7 +649,7 @@ export class ContractsClient {
       res = await this.rc.fetchFn(`${this.rc.baseUrl}${path}`, {
         method: "POST",
         headers: this.rc.headers,
-        body: JSON.stringify(body),
+        body: stringifyJson(body),
       });
     } catch (e) {
       return { success: false, error: e instanceof Error ? e.message : String(e) };

@@ -28,6 +28,7 @@ import {
   signRequest,
   bindWalletToChain,
   ChainIdMismatchError,
+  stringifyJson,
 } from "./signer.js";
 import { hexToBytes, bytesToHex } from "./utils.js";
 
@@ -247,7 +248,7 @@ export class RougeChain {
     const res = await this.fetchFn(`${this.baseUrl}${path}`, {
       method: "POST",
       headers: this.headers,
-      body: JSON.stringify(body),
+      body: stringifyJson(body),
     });
     if (!res.ok) {
       const text = await res.text().catch(() => "");

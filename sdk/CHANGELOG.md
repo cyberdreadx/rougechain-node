@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Amounts above `Number.MAX_SAFE_INTEGER` (≈ 9,007,199 XRGE in quanta) can now be signed and sent exactly. The node already reads `attach.amount` and contract arguments as u64; only the SDK's JSON encoding held them back.
+
+### Added
+- `stringifyJson(value)`: `JSON.stringify` that writes `bigint` values as bare JSON integers. Without a bigint in the value, its output is byte-identical to `JSON.stringify`, so every existing signature is unchanged.
+
+### Changed
+- `serializePayload` and the SDK's POST bodies use `stringifyJson`, so a `bigint` anywhere in a payload (for example a contract argument such as `price`) is signed and posted as exact digits.
+- `normalizeContractAttach` accepts amounts up to u64::MAX as `bigint` or a decimal string. Amounts up to `Number.MAX_SAFE_INTEGER` still come back as a `number` (same wire format as before); larger ones come back as a `bigint`. `NormalizedContractAttach.amount` is now `number | bigint`. An unsafe `number` (a float past 2^53, possibly already rounded) is still refused.
+
 ## 1.15.0
 
 Signatures now commit to the network. Every payload the SDK signs — transactions and signed requests (mail, messenger, names, social, push, contracts) — carries `chainId`, the exact chain id of the target network (`"rougechain-mainnet-1"` or `"rougechain-devnet-1"`), inside the signed bytes, so a signature is valid on that one network only. Nodes from the next release refuse a payload whose `chainId` is not theirs; nodes that do not know the field ignore it, so this release works against current nodes too.

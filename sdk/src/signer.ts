@@ -21,8 +21,45 @@ function sortKeysDeep(obj: unknown): unknown {
   return obj;
 }
 
+/**
+ * `JSON.stringify` that writes `bigint` values as bare JSON integers (exact digits), so u64
+ * amounts above `Number.MAX_SAFE_INTEGER` can be signed and posted without rounding. For any
+ * value with no bigint in it the output is byte-identical to `JSON.stringify`, so existing
+ * signatures are unchanged. The node parses these as exact u64 (serde_json).
+ */
+export function stringifyJson(value: unknown): string {
+  if (!containsBigInt(value)) return JSON.stringify(value);
+  return enc(value, true) ?? "null";
+}
+
+function containsBigInt(v: unknown, depth = 0): boolean {
+  if (typeof v === "bigint") return true;
+  if (depth > 64 || v === null || typeof v !== "object") return false;
+  if (Array.isArray(v)) return v.some((x) => containsBigInt(x, depth + 1));
+  for (const k of Object.keys(v)) if (containsBigInt((v as Record<string, unknown>)[k], depth + 1)) return true;
+  return false;
+}
+
+/** Mirrors JSON.stringify: undefined/functions/symbols are skipped in objects and become null in arrays. */
+function enc(v: unknown, top = false): string | undefined {
+  if (typeof v === "bigint") return v.toString();
+  if (v !== null && typeof v === "object" && typeof (v as { toJSON?: unknown }).toJSON === "function") {
+    return enc((v as { toJSON(): unknown }).toJSON(), top);
+  }
+  if (Array.isArray(v)) return "[" + v.map((x) => enc(x) ?? "null").join(",") + "]";
+  if (v !== null && typeof v === "object") {
+    const parts: string[] = [];
+    for (const k of Object.keys(v)) {
+      const s = enc((v as Record<string, unknown>)[k]);
+      if (s !== undefined) parts.push(JSON.stringify(k) + ":" + s);
+    }
+    return "{" + parts.join(",") + "}";
+  }
+  return JSON.stringify(v) as string | undefined;
+}
+
 export function serializePayload(payload: TransactionPayload): Uint8Array {
-  const json = JSON.stringify(sortKeysDeep(payload));
+  const json = stringifyJson(sortKeysDeep(payload));
   return new TextEncoder().encode(json);
 }
 
