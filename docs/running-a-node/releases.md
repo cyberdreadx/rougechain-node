@@ -74,12 +74,13 @@ used only if the manifest's signature verifies and the file's sha256 matches the
 The example is abridged (`…`).
 
 All URLs are `https://`. Unknown fields are not allowed in schema 1; `installer` is the one
-optional field (an addition that old installers ignore, so the schema number did not change). The current manifests (release 1.6.16) list the
+optional field (an addition that old installers ignore, so the schema number did not change). The current manifests (release 1.6.17) list the
 full schedule in `activations` (mainnet: 49, 90, 100, 150, 150, 160, 170, 190, 235, 235, 245, 260; testnet
-also carries `validator_retirement` at 1240 and `shield_v2` at 1480) — see the [upgrade schedule](upgrade-schedule.md). The
+also carries `validator_retirement` at 1240, `shield_v2` at 1480 and `locked_edition` at 1700) — see the [upgrade schedule](upgrade-schedule.md). The
 example above is the 1.6.0 manifest, kept because it shows `upgrade_before_height` and `mandatory`
-set; the 1.6.16 manifests (both networks) have `mandatory: false` and `upgrade_before_height: null`
-— the release changes no rule, and every height in `activations` is already active.
+set; the 1.6.17 testnet manifest has `mandatory: true` and `upgrade_before_height: 1700`
+(LOCKED_EDITION), and the mainnet manifest has `mandatory: false` and `upgrade_before_height: null`
+— on mainnet the release changes no rule.
 
 ## Signatures
 

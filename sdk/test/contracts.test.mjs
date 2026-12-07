@@ -352,10 +352,11 @@ test("normalizeContractAttach validates symbol and integer amount", () => {
   assert.throws(() => normalizeContractAttach({ symbol: "XRGE", amount: 0 }), /greater than 0/);
   assert.throws(() => normalizeContractAttach({ symbol: "XRGE", amount: -5 }), /greater than 0/);
   assert.throws(() => normalizeContractAttach({ symbol: "XRGE", amount: "-5" }), /positive integer/);
-  assert.throws(() => normalizeContractAttach({ symbol: "XRGE", amount: 2 ** 53 }), /MAX_SAFE_INTEGER/);
-  assert.throws(
-    () => normalizeContractAttach({ symbol: "XRGE", amount: BigInt(Number.MAX_SAFE_INTEGER) + 1n }),
-    /MAX_SAFE_INTEGER/
+  // A float past 2^53 may already be rounded, so it is refused; bigints/strings go up to u64::MAX.
+  assert.throws(() => normalizeContractAttach({ symbol: "XRGE", amount: 2 ** 53 }), /safe integer/);
+  assert.deepEqual(
+    normalizeContractAttach({ symbol: "XRGE", amount: BigInt(Number.MAX_SAFE_INTEGER) + 1n }),
+    { symbol: "XRGE", amount: BigInt(Number.MAX_SAFE_INTEGER) + 1n }
   );
   assert.throws(() => normalizeContractAttach({ symbol: "", amount: 1 }), /symbol/);
   assert.throws(() => normalizeContractAttach({ symbol: "BAD SYM", amount: 1 }), /symbol/);
@@ -426,4 +427,41 @@ test("game().call/query pass the attach through", async () => {
   const r = await g.call("roll", {}, { gasLimit: 2000, attach: { symbol: "gold", amount: "3" } });
   assert.equal(r.txId, "tg");
   assert.deepEqual(calls[1].body.payload.attach, { symbol: "GOLD", amount: 3 });
+});
+
+// ── u64 amounts above Number.MAX_SAFE_INTEGER ───────────────────────────────────────────────
+import { stringifyJson } from "../dist/index.js";
+
+test("stringifyJson matches JSON.stringify when there is no bigint", () => {
+  const v = { b: [1, "x", null, undefined, { z: 1.5, a: true }], a: "é\n\"", u: undefined, n: -0.1, d: new Date(0) };
+  assert.equal(stringifyJson(v), JSON.stringify(v));
+});
+
+test("stringifyJson writes bigint as exact JSON digits", () => {
+  const big = 50_000_000n * 1_000_000_000n; // 50M XRGE in quanta (> 2^53)
+  assert.equal(stringifyJson({ price: big, arr: [big, 1] }), `{"price":${big},"arr":[${big},1]}`);
+});
+
+test("serializePayload signs big amounts exactly and stays unchanged for small ones", () => {
+  const big = 18_446_744_073_709_551_615n;
+  const bytes = new TextDecoder().decode(serializePayload({ type: "contract_call", attach: { symbol: "XRGE", amount: big }, args: { price: big } }));
+  assert.equal(bytes, `{"args":{"price":18446744073709551615},"attach":{"amount":18446744073709551615,"symbol":"XRGE"},"type":"contract_call"}`);
+  const small = { type: "x", amount: 5, b: 1 };
+  assert.equal(new TextDecoder().decode(serializePayload(small)), '{"amount":5,"b":1,"type":"x"}');
+});
+
+test("normalizeContractAttach accepts u64 amounts above MAX_SAFE_INTEGER as bigint", () => {
+  assert.deepEqual(normalizeContractAttach({ symbol: "xrge", amount: 5 }), { symbol: "XRGE", amount: 5 });
+  assert.deepEqual(normalizeContractAttach({ symbol: "XRGE", amount: 50_000_000_000_000_000n }), { symbol: "XRGE", amount: 50_000_000_000_000_000n });
+  assert.deepEqual(normalizeContractAttach({ symbol: "XRGE", amount: "50000000000000000" }), { symbol: "XRGE", amount: 50_000_000_000_000_000n });
+  assert.throws(() => normalizeContractAttach({ symbol: "XRGE", amount: 18_446_744_073_709_551_616n }), /u64/);
+  assert.throws(() => normalizeContractAttach({ symbol: "XRGE", amount: 2 ** 60 }), /safe integer/);
+});
+
+test("a big-amount contract call verifies and its payload_bytes_hex round-trips", () => {
+  const w = Wallet.generate();
+  const tx = createSignedContractCall(w, "ab".repeat(20), "buy", { listing: 1 }, 100000, undefined, { symbol: "XRGE", amount: 50_000_000_000_000_000n });
+  assert.ok(verifyTransaction(tx));
+  const text = Buffer.from(tx.payload_bytes_hex, "hex").toString();
+  assert.match(text, /"amount":50000000000000000[,}]/);
 });

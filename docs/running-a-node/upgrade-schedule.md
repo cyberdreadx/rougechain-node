@@ -21,6 +21,7 @@ reports it in `GET /api/stats` as `upgrade_schedule`. Source: `core/daemon/src/u
 | Contracts read the chain id (CONTRACT_CHAIN_ID) | not scheduled | not scheduled |
 | Pool transactions apply all-or-nothing (AMM_INTEGRITY) | 260 | 1440 |
 | Shielded pool V2 (SHIELD_V2) | not scheduled | **1480** (release 1.6.11) |
+| Locked-edition NFT collections (LOCKED_EDITION) | not scheduled | **1700** (release 1.6.17) |
 
 **Every height in this table has been reached** on both networks, except the `not scheduled` rows
 and SHIELD_V2 on testnet (mainnet passed 260 on 2026-10-10; testnet passed 1440 on 2026-10-09).
@@ -146,6 +147,36 @@ their own V1 transactions in the network-bound encoding at `H` automatically.
    `upgrade_schedule.chain_id_binding == H` on each node.
 5. Any transaction still in a mempool at `H` without a network-bound signature is dropped by the
    producer and must be signed again.
+
+<a id="locked-edition"></a>
+
+## Upgrade notice: LOCKED_EDITION (testnet 1700; mainnet not scheduled)
+
+**What it is.** A hard fork that adds locked-edition NFT collections: a collection whose every
+token is a copy of the collection's own on-chain image. It activates on **testnet at height 1700**
+(release 1.6.17) and is **not scheduled on mainnet** (`upgrade_schedule.locked_edition` is `null`
+there). Every testnet node must run release 1.6.17 or later before block 1700. Every
+validator must run a release that contains it **before** the activation height, because it adds
+transaction fields and a state-root section that earlier releases do not know. Source:
+`locked_edition_tx_rule` and `apply_nft_tx_inner` in `core/daemon/src/node.rs`.
+
+**From height `H`:**
+
+| Transaction | Rule |
+|---|---|
+| `nft_create_collection` with `lockedArt: true` | must carry an inline `data:image/…` image of at most 32 KiB (not `ipfs://` or `https://`) and a `maxSupply` of at least 1; optional `artAttributes` of at most 4 KiB of JSON; a `mintPrice`, when set, must be a number that is zero or more. Otherwise the transaction is invalid. The collection stores `art_hash` = sha256 of the image and is open to every wallet (`public_mint` is on) |
+| `nft_mint` / `nft_batch_mint` into a locked collection | the name, metadata URI and attributes the minter sends are ignored, the creator's included. The token gets the collection's image and `art_attributes`, and the name `<collection name> #<token id>`. `maxSupply`, `mintPrice` (paid to the creator), token gating and the creator-only batch mint are unchanged |
+| `nft_create_collection` for a collection id that already exists | changes nothing and charges no fee: a collection is created once |
+| any transaction carrying `nft_locked_art` / `nft_art_attributes` | from `H`, allowed only on `nft_create_collection`. Before `H` the two fields do not exist for the chain: a node drops them when it reads a block (as earlier releases do), and does not admit or produce a transaction that carries them |
+
+The header state root additionally commits each locked collection's image hash and attributes,
+once the first locked collection exists. Ordinary collections and their mints behave exactly as
+before. Before `H` a signed `lockedArt` key is ignored by the chain like any unknown key; the
+node's own API refuses such a request with `locked editions are not active on this network yet`,
+so a collection is never created unlocked by mistake.
+
+A copy's image is stored once, on its collection, and filled into the token when it is read, so
+a 32 KiB image is not written again for every copy.
 
 <a id="amm-integrity"></a>
 

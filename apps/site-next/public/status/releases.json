@@ -16,7 +16,7 @@
   ],
   "bridge": [
     { "name": "XRGE bridge (BridgeVaultV2, Base mainnet)", "state": "live", "auth": "classical (Safe 2-of-3 + capped relayer)", "address": "0x7BB10752E99e8872d7D2DE5D92bfd43cd935Cd2D" },
-    { "name": "qETH / qUSDC bridge (RougeBridge, Base mainnet)", "state": "live", "auth": "classical (operator key + Safe guardian)", "address": "0x0c09C764AdC024497729cd452ECfeE8869d35d83" },
+    { "name": "qETH / qUSDC bridge (RougeBridgeV2, Base mainnet)", "state": "live", "auth": "classical (Safe 2-of-3 + capped relayer)", "address": "0xa2324a7086b4526f761501c4a4b35720b6F7d61f" },
     { "name": "Post-quantum XRGE bridge (BridgeVaultV3)", "state": "built, not deployed", "auth": "ML-DSA-65 authority set", "address": null }
   ],
   "audits": { "external": "none yet", "internal": "adversarial review 2026-09-23 (V3 candidate), reproducible builds for node and signer", "reportSecurity": "https://github.com/cyberdreadx/rougechain-node/security" }

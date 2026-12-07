@@ -1,11 +1,16 @@
 # RougeBridgeV2: what changes and how to move to it
 
 `RougeBridgeV2` replaces `RougeBridge` as the custody contract for the ETH and USDC that back
-qETH and qUSDC. Nothing here has been deployed.
+qETH and qUSDC.
+
+**Status: live on Base mainnet since 2026-12-06** at
+`0xa2324a7086b4526f761501c4a4b35720b6F7d61f` (source verified on Basescan). The backing was moved
+from the old `RougeBridge` (`0x0c09C764AdC024497729cd452ECfeE8869d35d83`), which is now empty and
+paused. The steps below are kept as the record of how the move was done.
 
 ## Why
 
-In `RougeBridge` one key is the owner, and the relayer runs with it. That key can pay out to any
+In the old `RougeBridge` one key was the owner, and the relayer ran with it. That key could pay out to any
 address with any id, change the delay and threshold, and take all the tokens at once.
 
 ## What V2 does

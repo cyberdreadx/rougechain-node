@@ -421,6 +421,45 @@ pub fn contract_chain_id_active(height: u64) -> bool {
     matches!(crate::upgrades::current().contract_chain_id, Some(a) if height >= a)
 }
 
+/// LOCKED_EDITION — locked-edition NFT collections: every token is a copy of the collection's own
+/// on-chain image. From this height:
+///   * an `nft_create_collection` may carry `nft_locked_art: Some(true)` (and `nft_art_attributes`),
+///     derived by `v2_binding` from the signed `lockedArt` / `artAttributes`. It must then carry an
+///     inline `data:image/…` image within `LOCKED_ART_MAX_IMAGE_BYTES`, a max supply and, if
+///     priced, a finite mint price of zero or more
+///     (`locked_edition_tx_rule`); block apply stores the image hash and turns public minting on;
+///   * an `nft_mint` / `nft_batch_mint` into a locked collection ignores the art and name the
+///     minter sent — the creator's included — and writes the collection's image and attributes and
+///     the name "<collection name> #<token id>". Max supply and mint price are unchanged;
+///   * an `nft_create_collection` for a collection id that already exists is skipped (it used to
+///     replace the stored collection), so a collection's settings and art cannot be re-issued;
+///   * the header state root additionally commits the art of every locked collection
+///     (`state_root::extend_state_root_locked_editions`).
+/// Before it, behaviour is exactly the pre-upgrade one: old nodes do not know the two fields and
+/// drop them when they read a block, so this node drops them at import too
+/// (`strip_locked_edition_fields_before_activation`) and refuses them only locally
+/// (`locked_edition_local_rule`: mempool, producer, API). No collection is locked.
+/// `None` = not scheduled (the per-network height lives in `upgrades.rs`).
+pub const LOCKED_EDITION_ACTIVATION_HEIGHT: Option<u64> = None;
+#[cfg(test)]
+thread_local! {
+    static TEST_LOCKED_EDITION_OVERRIDE: std::cell::Cell<Option<Option<u64>>> = const { std::cell::Cell::new(None) };
+}
+#[cfg(test)]
+pub(crate) fn set_test_locked_edition(h: Option<u64>) {
+    TEST_LOCKED_EDITION_OVERRIDE.with(|c| c.set(Some(h)));
+}
+#[inline]
+pub fn locked_edition_active(height: u64) -> bool {
+    #[cfg(test)]
+    {
+        if let Some(h) = TEST_LOCKED_EDITION_OVERRIDE.with(|c| c.get()) {
+            return matches!(h, Some(a) if height >= a);
+        }
+    }
+    matches!(crate::upgrades::current().locked_edition, Some(a) if height >= a)
+}
+
 /// MONETARY_INTEGRITY — from this height a block is invalid if it carries a transaction that
 /// (a) has a fee that is not a finite number ≥ 0, (b) is of type `slash`, (c) sets the faucet
 /// flag on a network whose schedule does not allow faucet mints (`upgrades::…faucet_mint`; mainnet
@@ -616,6 +655,107 @@ pub fn nft_royalty_cap_tx_rule(tx: &TxV1, height: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// Largest inline image a locked edition may carry: the same 32 KiB as an inline token logo.
+pub const LOCKED_ART_MAX_IMAGE_BYTES: usize = 32 * 1024;
+/// Largest `nft_art_attributes`, as JSON text.
+pub const LOCKED_ART_MAX_ATTRIBUTES_BYTES: usize = 4096;
+
+/// Whether `image` is an inline image: `data:image/<subtype>[;params],<data>` with data present.
+/// Anything that points elsewhere (ipfs, https, …) is not, so the art is fully on-chain.
+pub fn is_inline_image_data_uri(image: &str) -> bool {
+    let Some(rest) = image.strip_prefix("data:image/") else { return false };
+    let Some((head, data)) = rest.split_once(',') else { return false };
+    let subtype = head.split(';').next().unwrap_or("");
+    !subtype.is_empty()
+        && subtype.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '.' || c == '-')
+        && !data.is_empty()
+}
+
+pub fn has_locked_edition_fields(p: &TxPayload) -> bool {
+    p.nft_locked_art.is_some() || p.nft_art_attributes.is_some()
+}
+
+/// Consensus mirror of the previous release's deserialisation (same reasoning as
+/// `shield_v2::strip_fields_before_activation`): before activation the two payload fields do not
+/// exist for an old node — its `TxPayload` drops them on arrival, and its signature checks,
+/// binding, tx hash and stored block all see the field-less transaction. An upgraded node does the
+/// same to every transaction of a block it imports below activation, so it accepts, refuses,
+/// applies and stores exactly what an old node does. Returns how many transactions were stripped.
+pub fn strip_locked_edition_fields_before_activation(block: &mut BlockV1) -> usize {
+    if locked_edition_active(block.header.height) {
+        return 0;
+    }
+    let mut n = 0;
+    for tx in &mut block.txs {
+        if has_locked_edition_fields(&tx.payload) {
+            tx.payload.nft_locked_art = None;
+            tx.payload.nft_art_attributes = None;
+            n += 1;
+        }
+    }
+    n
+}
+
+pub const LOCKED_EDITION_NOT_ACTIVE_ERROR: &str = "locked editions are not active yet (nft_locked_art / nft_art_attributes)";
+
+/// Node-local admission rule (mempool, producer and API — NOT consensus): before activation an
+/// upgraded node admits, relays and produces no transaction carrying either field, although a
+/// block that contains one is valid for it exactly as for an old node (the fields are dropped at
+/// import). From activation this is `Ok(())` and [`locked_edition_tx_rule`] judges the transaction.
+pub fn locked_edition_local_rule(tx: &TxV1, height: u64) -> Result<(), String> {
+    if !locked_edition_active(height) && has_locked_edition_fields(&tx.payload) {
+        return Err(LOCKED_EDITION_NOT_ACTIVE_ERROR.to_string());
+    }
+    Ok(())
+}
+
+/// The stateless LOCKED_EDITION transaction rule for a block at `height` (consensus at import;
+/// also applied by the mempool, the producer and the API). Before activation it judges nothing:
+/// the fields are dropped at import (`strip_locked_edition_fields_before_activation`) and refused
+/// locally (`locked_edition_local_rule`). From activation `nft_locked_art` / `nft_art_attributes`
+/// are allowed only on an `nft_create_collection`, which must then be a well-formed locked edition.
+pub fn locked_edition_tx_rule(tx: &TxV1, height: u64) -> Result<(), String> {
+    let p = &tx.payload;
+    let has_fields = has_locked_edition_fields(p);
+    if !locked_edition_active(height) || !has_fields {
+        return Ok(());
+    }
+    if tx.tx_type != "nft_create_collection" {
+        return Err(format!("{} cannot carry nft_locked_art / nft_art_attributes", tx.tx_type));
+    }
+    if p.nft_locked_art != Some(true) {
+        return Err(if p.nft_locked_art == Some(false) {
+            "nft_locked_art must be omitted rather than false".to_string()
+        } else {
+            "nft_art_attributes requires nft_locked_art: true".to_string()
+        });
+    }
+    let image = p.nft_image.as_deref().unwrap_or("");
+    if !is_inline_image_data_uri(image) {
+        return Err("a locked edition needs an on-chain image: a data:image/… URI (not ipfs or https)".to_string());
+    }
+    if image.len() > LOCKED_ART_MAX_IMAGE_BYTES {
+        return Err(format!("a locked edition's image must be at most {} bytes (got {})", LOCKED_ART_MAX_IMAGE_BYTES, image.len()));
+    }
+    match p.nft_max_supply {
+        Some(n) if n >= 1 => {}
+        _ => return Err("a locked edition needs a max supply of at least 1".to_string()),
+    }
+    // The mint price is paid by every minter to the creator: it must be a plain amount.
+    if let Some(price) = p.nft_mint_price {
+        if !price.is_finite() || price < 0.0 {
+            return Err("a locked edition's mint price must be a number of XRGE that is zero or more".to_string());
+        }
+    }
+    if let Some(a) = &p.nft_art_attributes {
+        let len = serde_json::to_string(a).map_err(|e| format!("nft_art_attributes: {}", e))?.len();
+        if len > LOCKED_ART_MAX_ATTRIBUTES_BYTES {
+            return Err(format!("nft_art_attributes must be at most {} bytes of JSON (got {})", LOCKED_ART_MAX_ATTRIBUTES_BYTES, len));
+        }
+    }
+    Ok(())
+}
+
 /// `snapshot_db` key of the finality replay base pinned at a validator retirement (testnet).
 const RETIREMENT_REPLAY_BASE_KEY: &[u8] = b"__validator_replay_base_at_retirement";
 
@@ -638,7 +778,7 @@ impl quantum_vault_vm::ChainView for NodeChainView {
         *self.tokens.get(&(owner.to_string(), symbol.to_string())).unwrap_or(&0)
     }
     fn nft_owner(&self, collection_id: &str, token_id: u64) -> Option<(String, bool)> {
-        self.nfts.get_token(collection_id, token_id).ok().flatten().map(|t| (t.owner, t.locked))
+        self.nfts.get_token_without_art(collection_id, token_id).ok().flatten().map(|t| (t.owner, t.locked))
     }
     fn nft_collection(&self, collection_id: &str) -> Option<quantum_vault_vm::CollectionView> {
         self.nfts.get_collection(collection_id).ok().flatten().map(|c| quantum_vault_vm::CollectionView {
@@ -1596,6 +1736,11 @@ impl L1Node {
         if stripped > 0 {
             eprintln!("[shield_v2] block {}: dropped the shield_v2 payload fields of {} transaction(s) — SHIELD_V2 is not active at this height (consensus = previous release)", block.header.height, stripped);
         }
+        // LOCKED_EDITION: same mirror for `nft_locked_art` / `nft_art_attributes`.
+        let stripped = strip_locked_edition_fields_before_activation(&mut block);
+        if stripped > 0 {
+            eprintln!("[locked_edition] block {}: dropped the locked-edition payload fields of {} transaction(s) — LOCKED_EDITION is not active at this height (consensus = previous release)", block.header.height, stripped);
+        }
         let block = block;
         let tip = self.store.get_tip()?;
         
@@ -1733,6 +1878,8 @@ impl L1Node {
             token_minting_tx_rule(tx, block.header.height)
                 .map_err(|e| format!("block {} rejected: tx #{}: {}", block.header.height, i, e))?;
             nft_royalty_cap_tx_rule(tx, block.header.height)
+                .map_err(|e| format!("block {} rejected: tx #{}: {}", block.header.height, i, e))?;
+            locked_edition_tx_rule(tx, block.header.height)
                 .map_err(|e| format!("block {} rejected: tx #{}: {}", block.header.height, i, e))?;
             monetary_integrity_tx_rule(tx, block.header.height)
                 .map_err(|e| format!("block {} rejected: tx #{}: {}", block.header.height, i, e))?;
@@ -2750,6 +2897,18 @@ impl L1Node {
         game_ready_tx_rule(&tx, next_height)?;
         token_minting_tx_rule(&tx, next_height)?;
         nft_royalty_cap_tx_rule(&tx, next_height)?;
+        locked_edition_local_rule(&tx, next_height)?; // node-local before activation
+        locked_edition_tx_rule(&tx, next_height)?;
+        // Node-local: from LOCKED_EDITION a create for an existing collection would change
+        // nothing and pay no fee, so it is not admitted.
+        if tx.tx_type == "nft_create_collection" && locked_edition_active(next_height) {
+            if let Some(symbol) = tx.payload.nft_collection_symbol.as_ref() {
+                let id = NftCollection::make_collection_id(&tx.from_pub_key, symbol);
+                if self.nft_store.get_collection(&id)?.is_some() {
+                    return Err(format!("collection {} already exists", id));
+                }
+            }
+        }
         fee_and_type_sanity(&tx)?; // node-local, always on
         monetary_integrity_tx_rule(&tx, next_height)?;
         // Signatures commit to the network: node rule (a signed payload naming another chain id,
@@ -4021,6 +4180,7 @@ impl L1Node {
             // produced (a tx admitted just before activation must still bind after it).
             .filter(|(_, tx)| token_minting_tx_rule(tx, producing_height).is_ok())
             .filter(|(_, tx)| nft_royalty_cap_tx_rule(tx, producing_height).is_ok())
+            .filter(|(_, tx)| locked_edition_local_rule(tx, producing_height).is_ok() && locked_edition_tx_rule(tx, producing_height).is_ok())
             .filter(|(_, tx)| fee_and_type_sanity(tx).is_ok() && monetary_integrity_tx_rule(tx, producing_height).is_ok())
             .filter(|(_, tx)| crate::v2_binding::verify_v2_binding_at(tx, producing_height).is_ok())
             // Signatures commit to the network (node rule + CHAIN_ID_BINDING from activation)
@@ -4955,6 +5115,7 @@ impl L1Node {
     /// with NFTs and contract code/storage.
     fn compute_state_root_for_height(&self, height: u64) -> Result<String, String> {
         let base = self.compute_current_state_root()?;
+        let mut locked_cols: Option<Vec<NftCollection>> = None;
         let root = if !game_ready_2_active(height) {
             base
         } else {
@@ -4963,12 +5124,38 @@ impl L1Node {
                 Some(ref cs) => cs.commitment_entries()?,
                 None => (Vec::new(), Vec::new()),
             };
-            crate::state_root::extend_state_root_v2(&base, &cols, &toks, &code, &state)
+            let root = crate::state_root::extend_state_root_v2(&base, &cols, &toks, &code, &state);
+            if locked_edition_active(height) {
+                locked_cols = Some(cols.into_iter().filter(|c| c.locked_art).collect());
+            }
+            root
         };
         // TOKEN_MINTING: commit the mint ledger once at least one token was created mintable.
         let root = if token_minting_active(height) {
             let entries = self.token_mint_entries()?;
             if entries.is_empty() { root } else { crate::state_root::extend_state_root_token_mint(&root, &entries) }
+        } else {
+            root
+        };
+        // LOCKED_EDITION: commit the art of every locked collection once at least one exists. The
+        // image hash is recomputed from the stored image, so the root commits the bytes a node
+        // serves, not a stored digest.
+        let root = if locked_edition_active(height) {
+            let cols = match locked_cols {
+                Some(c) => c,
+                None => self.nft_store.locked_collections()?,
+            };
+            let entries: Vec<crate::state_root::LockedEditionEntry> = cols.into_iter()
+                .map(|c| Ok(crate::state_root::LockedEditionEntry {
+                    collection_id: c.collection_id,
+                    art_hash: bytes_to_hex(&sha256(c.image.as_deref().unwrap_or("").as_bytes())),
+                    art_attributes_json: match c.art_attributes {
+                        Some(a) => Some(serde_json::to_string(&a).map_err(|e| format!("art_attributes: {}", e))?),
+                        None => None,
+                    },
+                }))
+                .collect::<Result<_, String>>()?;
+            if entries.is_empty() { root } else { crate::state_root::extend_state_root_locked_editions(&root, &entries) }
         } else {
             root
         };
@@ -8760,6 +8947,9 @@ impl L1Node {
                         token_gate_symbol: None,
                         token_gate_amount: None,
                         discount_pct: None,
+                        locked_art: false,
+                        art_attributes: None,
+                        art_hash: None,
                     })?;
                 }
                 E::NftMint { collection_id, token_id, to, name, metadata } => {
@@ -8767,6 +8957,12 @@ impl L1Node {
                         .ok_or_else(|| format!("collection {} not found", collection_id))?;
                     if col.minted + 1 != *token_id {
                         return Err(format!("mint id {} out of sequence for {}", token_id, collection_id));
+                    }
+                    // LOCKED_EDITION: a locked collection's creator is always a wallet, and a
+                    // contract may only mint into its own collections, so this cannot happen;
+                    // refuse it here too rather than rely on that.
+                    if col.locked_art {
+                        return Err(format!("collection {} is a locked edition: a contract cannot mint into it", collection_id));
                     }
                     col.minted = *token_id;
                     self.nft_store.save_collection(&col)?;
@@ -8781,6 +8977,7 @@ impl L1Node {
                         locked: false,
                         minted_at: block_time,
                         transferred_at: block_time,
+                        edition: false,
                     })?;
                 }
                 E::NftTransfer { collection_id, token_id, from, to } => {
@@ -8815,6 +9012,17 @@ impl L1Node {
                 let name = tx.payload.nft_collection_name.as_ref().ok_or("missing nft_collection_name")?;
                 let collection_id = NftCollection::make_collection_id(&tx.from_pub_key, symbol);
 
+                // LOCKED_EDITION: a collection id is created once. Before the upgrade a second
+                // create replaced the stored collection (kept as it was for history).
+                let locked_edition = locked_edition_active(block_height);
+                if locked_edition && self.nft_store.get_collection(&collection_id)?.is_some() {
+                    eprintln!("[node] Rejecting nft_create_collection: collection {} already exists", collection_id);
+                    return Ok(());
+                }
+                // The transaction rule already made sure a locked create carries an inline image
+                // within the size cap and a max supply.
+                let locked_art = locked_edition && tx.payload.nft_locked_art == Some(true);
+
                 let xrge_bal = *balances.get(&canon_addr(&tx.from_pub_key)).unwrap_or(&0);
                 if xrge_bal < xrge_f64_to_quanta(tx.fee) {
                     eprintln!("[node] Rejecting nft_create_collection: insufficient XRGE ({:.4} < {:.4})", xrge_bal, tx.fee);
@@ -8842,11 +9050,19 @@ impl L1Node {
                         .unwrap_or_else(|| tx.from_pub_key.clone()),
                     frozen: false,
                     created_at: block_time,
-                    public_mint: tx.payload.nft_public_mint.unwrap_or(false),
+                    // A locked edition is open to every wallet: the art cannot differ.
+                    public_mint: locked_art || tx.payload.nft_public_mint.unwrap_or(false),
                     mint_price: tx.payload.nft_mint_price,
                     token_gate_symbol: tx.payload.nft_token_gate_symbol.clone(),
                     token_gate_amount: tx.payload.nft_token_gate_amount,
                     discount_pct: tx.payload.nft_discount_pct,
+                    locked_art,
+                    art_attributes: if locked_art { tx.payload.nft_art_attributes.clone() } else { None },
+                    art_hash: if locked_art {
+                        tx.payload.nft_image.as_ref().map(|img| bytes_to_hex(&sha256(img.as_bytes())))
+                    } else {
+                        None
+                    },
                 };
                 self.nft_store.save_collection(&col)?;
             }
@@ -8914,17 +9130,35 @@ impl L1Node {
                 col.minted = token_id;
                 self.nft_store.save_collection(&col)?;
 
-                let token = NftToken {
-                    collection_id: col_id.clone(),
-                    token_id,
-                    owner: tx.from_pub_key.clone(),
-                    creator: tx.from_pub_key.clone(),
-                    name: token_name.clone(),
-                    metadata_uri: tx.payload.nft_metadata_uri.clone(),
-                    attributes: tx.payload.nft_attributes.clone(),
-                    locked: false,
-                    minted_at: block_time,
-                    transferred_at: block_time,
+                // LOCKED_EDITION: a copy of the collection's art, whatever the minter sent.
+                let token = if col.locked_art {
+                    NftToken {
+                        collection_id: col_id.clone(),
+                        token_id,
+                        owner: tx.from_pub_key.clone(),
+                        creator: tx.from_pub_key.clone(),
+                        name: format!("{} #{}", col.name, token_id),
+                        metadata_uri: col.image.clone(),
+                        attributes: col.art_attributes.clone(),
+                        locked: false,
+                        minted_at: block_time,
+                        transferred_at: block_time,
+                        edition: true,
+                    }
+                } else {
+                    NftToken {
+                        collection_id: col_id.clone(),
+                        token_id,
+                        owner: tx.from_pub_key.clone(),
+                        creator: tx.from_pub_key.clone(),
+                        name: token_name.clone(),
+                        metadata_uri: tx.payload.nft_metadata_uri.clone(),
+                        attributes: tx.payload.nft_attributes.clone(),
+                        locked: false,
+                        minted_at: block_time,
+                        transferred_at: block_time,
+                        edition: false,
+                    }
                 };
                 self.nft_store.save_token(&token)?;
             }
@@ -8970,17 +9204,35 @@ impl L1Node {
                     let token_id = col.minted + 1;
                     col.minted = token_id;
 
-                    let token = NftToken {
-                        collection_id: col_id.clone(),
-                        token_id,
-                        owner: tx.from_pub_key.clone(),
-                        creator: tx.from_pub_key.clone(),
-                        name: name.clone(),
-                        metadata_uri: uris.and_then(|u| u.get(i).cloned()),
-                        attributes: attrs.and_then(|a| a.get(i).cloned()),
-                        locked: false,
-                        minted_at: block_time,
-                        transferred_at: block_time,
+                    // LOCKED_EDITION: the creator cannot add other art either.
+                    let token = if col.locked_art {
+                        NftToken {
+                            collection_id: col_id.clone(),
+                            token_id,
+                            owner: tx.from_pub_key.clone(),
+                            creator: tx.from_pub_key.clone(),
+                            name: format!("{} #{}", col.name, token_id),
+                            metadata_uri: col.image.clone(),
+                            attributes: col.art_attributes.clone(),
+                            locked: false,
+                            minted_at: block_time,
+                            transferred_at: block_time,
+                            edition: true,
+                        }
+                    } else {
+                        NftToken {
+                            collection_id: col_id.clone(),
+                            token_id,
+                            owner: tx.from_pub_key.clone(),
+                            creator: tx.from_pub_key.clone(),
+                            name: name.clone(),
+                            metadata_uri: uris.and_then(|u| u.get(i).cloned()),
+                            attributes: attrs.and_then(|a| a.get(i).cloned()),
+                            locked: false,
+                            minted_at: block_time,
+                            transferred_at: block_time,
+                            edition: false,
+                        }
                     };
                     self.nft_store.save_token(&token)?;
                 }
@@ -14924,6 +15176,461 @@ mod nft_royalty_cap_tests {
     }
 }
 
+/// LOCKED_EDITION — locked-edition NFT collections (see `LOCKED_EDITION_ACTIVATION_HEIGHT`).
+#[cfg(test)]
+mod locked_edition_tests {
+    use super::*;
+    use super::bridge_r1_daemon_tests::{fund_xrge, node_with_store, sealed_block, TmpDir};
+    use crate::v2_binding::{build_v2_tx_at, derive_v2_fields, derive_v2_fields_at, verify_v2_binding_at};
+    use quantum_vault_crypto::{pqc_keygen, pqc_sign};
+    use serde_json::{json, Value};
+
+    const ART: &str = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=";
+    const OTHER_ART: &str = "data:image/png;base64,AAAA";
+
+    /// Producer A, importer B (blocks relayed as JSON); LOCKED_EDITION at `activation`.
+    struct Net { _d: Vec<TmpDir>, a: L1Node, b: L1Node, creator: PQKeypair, minter: PQKeypair, seq: std::cell::Cell<u64> }
+
+    fn net(activation: Option<u64>) -> Net {
+        TEST_FORK_HEIGHT_OVERRIDE.with(|c| c.set(Some(0)));
+        TEST_TX_UNIQUENESS_OVERRIDE.with(|c| c.set(Some(Some(1))));
+        set_test_locked_edition(activation);
+        let (da, a, _) = node_with_store();
+        let (db, b, _) = node_with_store();
+        let (creator, minter) = (pqc_keygen(), pqc_keygen());
+        for n in [&a, &b] {
+            fund_xrge(n, &creator.public_key_hex, 1_000.0);
+            fund_xrge(n, &minter.public_key_hex, 1_000.0);
+        }
+        Net { _d: vec![da, db], a, b, creator, minter, seq: std::cell::Cell::new(0) }
+    }
+
+    impl Net {
+        /// A client-signed `/api/v2/nft/*` tx for the next block, built like the handlers do.
+        fn tx(&self, who: &PQKeypair, ty: &str, mut p: Value) -> Result<TxV1, String> {
+            self.seq.set(self.seq.get() + 1);
+            p["from"] = json!(who.public_key_hex);
+            p["timestamp"] = json!(1_790_000_000_000u64 + self.seq.get());
+            let sp = serde_json::to_string(&p).unwrap();
+            let sig = pqc_sign(&who.secret_key_hex, sp.as_bytes()).unwrap();
+            build_v2_tx_at(ty, who.public_key_hex.clone(), self.seq.get(), &p, sig, sp, self.a.tip_height().unwrap() + 1)
+        }
+        fn create(&self, sym: &str, extra: Value) -> TxV1 {
+            let mut p = json!({ "symbol": sym, "name": format!("{sym} Edition") });
+            for (k, v) in extra.as_object().unwrap() { p[k] = v.clone(); }
+            self.tx(&self.creator, "nft_create_collection", p).unwrap()
+        }
+        fn locked(&self, sym: &str, max: u64) -> TxV1 {
+            self.create(sym, json!({ "lockedArt": true, "image": ART, "maxSupply": max, "mintPrice": 2.0, "artAttributes": { "artist": "A" } }))
+        }
+        fn mine(&self, txs: Vec<TxV1>) -> BlockV1 {
+            for tx in txs { self.a.add_tx_to_mempool_verified(tx).expect("admitted"); }
+            let blk = self.a.mine_pending().unwrap().expect("block produced");
+            let relayed: BlockV1 = serde_json::from_str(&serde_json::to_string(&blk).unwrap()).unwrap();
+            self.b.import_block(relayed).expect("B imports A's block");
+            assert_eq!(self.a.get_state_root().unwrap(), self.b.get_state_root().unwrap(), "A and B agree at {}", blk.header.height);
+            blk
+        }
+        fn id(&self, sym: &str) -> String { NftCollection::make_collection_id(&self.creator.public_key_hex, sym) }
+        fn col(&self, n: &L1Node, sym: &str) -> NftCollection { n.get_nft_collection(&self.id(sym)).unwrap().expect("collection") }
+        fn token(&self, n: &L1Node, sym: &str, id: u64) -> NftToken { n.get_nft_token(&self.id(sym), id).unwrap().expect("token") }
+        fn refused_everywhere(&self, tx: TxV1, why: &str) {
+            let e = self.a.add_tx_to_mempool_verified(tx.clone()).unwrap_err();
+            assert!(e.contains(why), "mempool: {e} (wanted {why})");
+            let p = pqc_keygen();
+            let e = self.b.import_block(sealed_block(&self.b, &p.public_key_hex, &p.secret_key_hex, vec![tx], None, 1)).unwrap_err();
+            assert!(e.contains(why), "import: {e} (wanted {why})");
+        }
+        /// A V1-format tx signed by `who` (a funded key), so nothing but a rule can refuse it.
+        fn signed(&self, who: &PQKeypair, ty: &str, payload: TxPayload, fee: f64) -> TxV1 {
+            self.seq.set(self.seq.get() + 1);
+            let mut tx = TxV1 { version: 1, tx_type: ty.into(), from_pub_key: who.public_key_hex.clone(), nonce: self.seq.get(), payload, fee, sig: String::new(), signed_payload: None };
+            tx.sig = pqc_sign(&who.secret_key_hex, &quantum_vault_types::encode_tx_for_signing(&tx)).unwrap();
+            tx
+        }
+        fn balance(&self, n: &L1Node, k: &str) -> u128 { *n.balances.lock().unwrap().get(&canon_addr(k)).unwrap_or(&0) }
+    }
+
+    fn raw(ty: &str, payload: TxPayload) -> TxV1 {
+        TxV1 { version: 1, tx_type: ty.into(), from_pub_key: "k".into(), nonce: 1, payload, fee: 50.0, sig: String::new(), signed_payload: None }
+    }
+    fn locked_payload() -> TxPayload {
+        TxPayload { nft_collection_symbol: Some("ED".into()), nft_collection_name: Some("Ed".into()), nft_locked_art: Some(true),
+            nft_image: Some(ART.into()), nft_max_supply: Some(10), ..Default::default() }
+    }
+
+    #[test]
+    fn rule_refuses_the_fields_before_activation_and_malformed_locked_creates_after() {
+        set_test_locked_edition(Some(10));
+        let ok = locked_payload();
+        let rule = |p: TxPayload, h: u64| locked_edition_tx_rule(&raw("nft_create_collection", p), h);
+        // Before activation: not consensus (a block's fields are dropped at import), refused locally.
+        let local = |p: TxPayload, h: u64| locked_edition_local_rule(&raw("nft_create_collection", p), h);
+        assert!(rule(ok.clone(), 9).is_ok() && rule(TxPayload { nft_image: None, ..ok.clone() }, 9).is_ok());
+        assert_eq!(local(ok.clone(), 9).unwrap_err(), LOCKED_EDITION_NOT_ACTIVE_ERROR);
+        assert_eq!(local(TxPayload { nft_locked_art: None, nft_art_attributes: Some(json!({})), ..ok.clone() }, 9).unwrap_err(), LOCKED_EDITION_NOT_ACTIVE_ERROR);
+        assert!(local(TxPayload { nft_locked_art: None, ..ok.clone() }, 9).is_ok(), "an ordinary create is untouched");
+        assert!(local(ok.clone(), 10).is_ok(), "from activation the consensus rule judges");
+        // strip: only below activation, only the two fields
+        let mut blk = BlockV1 { txs: vec![raw("nft_create_collection", ok.clone()), raw("transfer", TxPayload::default())], ..serde_json::from_value(json!({
+            "version": 1, "header": { "version": 1, "chain_id": "t", "height": 9, "time": 0, "prev_hash": "", "tx_hash": "", "proposer_pub_key": "" },
+            "txs": [], "proposer_sig": "", "hash": "" })).unwrap() };
+        assert_eq!(strip_locked_edition_fields_before_activation(&mut blk), 1);
+        assert_eq!(blk.txs[0].payload, TxPayload { nft_locked_art: None, ..ok.clone() });
+        blk.txs[0].payload.nft_locked_art = Some(true);
+        blk.header.height = 10;
+        assert_eq!(strip_locked_edition_fields_before_activation(&mut blk), 0);
+        assert_eq!(blk.txs[0].payload.nft_locked_art, Some(true));
+        assert!(rule(ok.clone(), 10).is_ok());
+        assert!(rule(TxPayload { nft_art_attributes: Some(json!({ "artist": "A" })), ..ok.clone() }, 10).is_ok());
+        // image: required, inline, within the cap
+        for img in [None, Some(""), Some("https://example.com/a.png"), Some("http://example.com/a.png"), Some("ipfs://bafyexample"),
+                    Some("data:text/html;base64,AAAA"), Some("data:image/png;base64,"), Some("data:image/,AAAA"), Some(" data:image/png;base64,AAAA")] {
+            let e = rule(TxPayload { nft_image: img.map(String::from), ..ok.clone() }, 10).unwrap_err();
+            assert!(e.contains("on-chain image"), "{img:?}: {e}");
+        }
+        let at_cap = format!("data:image/png;base64,{}", "A".repeat(LOCKED_ART_MAX_IMAGE_BYTES - 22));
+        assert_eq!(at_cap.len(), LOCKED_ART_MAX_IMAGE_BYTES);
+        assert!(rule(TxPayload { nft_image: Some(at_cap.clone()), ..ok.clone() }, 10).is_ok());
+        assert!(rule(TxPayload { nft_image: Some(at_cap + "A"), ..ok.clone() }, 10).unwrap_err().contains("at most"));
+        // max supply: required, at least 1
+        assert!(rule(TxPayload { nft_max_supply: None, ..ok.clone() }, 10).unwrap_err().contains("max supply"));
+        assert!(rule(TxPayload { nft_max_supply: Some(0), ..ok.clone() }, 10).unwrap_err().contains("max supply"));
+        // mint price: a plain amount
+        for bad in [-1.0, f64::NAN, f64::INFINITY] {
+            assert!(rule(TxPayload { nft_mint_price: Some(bad), ..ok.clone() }, 10).unwrap_err().contains("mint price"), "{bad}");
+        }
+        assert!(rule(TxPayload { nft_mint_price: Some(0.0), ..ok.clone() }, 10).is_ok() && rule(TxPayload { nft_mint_price: Some(2.5), ..ok.clone() }, 10).is_ok());
+        // shape of the two fields
+        assert!(rule(TxPayload { nft_locked_art: Some(false), ..ok.clone() }, 10).unwrap_err().contains("omitted"));
+        assert!(rule(TxPayload { nft_locked_art: None, nft_art_attributes: Some(json!({})), ..ok.clone() }, 10).unwrap_err().contains("requires"));
+        let big = json!({ "x": "y".repeat(LOCKED_ART_MAX_ATTRIBUTES_BYTES) });
+        assert!(rule(TxPayload { nft_art_attributes: Some(big), ..ok.clone() }, 10).unwrap_err().contains("nft_art_attributes"));
+        // only on a collection create
+        for ty in ["nft_mint", "nft_batch_mint", "transfer"] {
+            assert!(locked_edition_tx_rule(&raw(ty, ok.clone()), 10).unwrap_err().contains("cannot carry"), "{ty}");
+            assert!(locked_edition_tx_rule(&raw(ty, TxPayload::default()), 10).is_ok(), "{ty}");
+        }
+        set_test_locked_edition(None);
+    }
+
+    #[test]
+    fn derivation_is_unchanged_before_activation_and_binds_the_fields_from_it() {
+        set_test_locked_edition(Some(10));
+        let p = json!({ "symbol": "ED", "name": "Ed", "image": ART, "maxSupply": 5, "lockedArt": true, "artAttributes": { "artist": "A" } });
+        let legacy = derive_v2_fields("nft_create_collection", &p).unwrap();
+        assert_eq!((legacy.0.nft_locked_art, legacy.0.nft_art_attributes.clone()), (None, None));
+        assert_eq!(derive_v2_fields_at("nft_create_collection", &p, 9).unwrap(), legacy, "pre-activation derivation is the historical one");
+        let (at, fee) = derive_v2_fields_at("nft_create_collection", &p, 10).unwrap();
+        assert_eq!((at.nft_locked_art, at.nft_art_attributes.clone(), fee), (Some(true), Some(json!({ "artist": "A" })), 50.0));
+        // absent / null / false → an ordinary collection, byte-identical to the historical payload
+        for q in [json!({ "symbol": "ED", "name": "Ed" }), json!({ "symbol": "ED", "name": "Ed", "lockedArt": null, "artAttributes": null }),
+                  json!({ "symbol": "ED", "name": "Ed", "lockedArt": false })] {
+            assert_eq!(derive_v2_fields_at("nft_create_collection", &q, 10).unwrap(), derive_v2_fields("nft_create_collection", &q).unwrap(), "{q}");
+        }
+        for bad in [json!({ "symbol": "ED", "name": "Ed", "lockedArt": "true" }), json!({ "symbol": "ED", "name": "Ed", "lockedArt": 1 }),
+                    json!({ "symbol": "ED", "name": "Ed", "artAttributes": {} }), json!({ "symbol": "ED", "name": "Ed", "lockedArt": false, "artAttributes": {} })] {
+            assert!(derive_v2_fields_at("nft_create_collection", &bad, 10).is_err(), "{bad}");
+            assert!(derive_v2_fields_at("nft_create_collection", &bad, 9).is_ok(), "{bad}: ignored before activation");
+        }
+        // a mint never derives the fields, whatever the minter signs
+        let (m, _) = derive_v2_fields_at("nft_mint", &json!({ "collectionId": "c", "name": "n", "lockedArt": true, "artAttributes": {} }), 10).unwrap();
+        assert_eq!((m.nft_locked_art, m.nft_art_attributes), (None, None));
+        set_test_locked_edition(None);
+    }
+
+    #[test]
+    fn before_activation_the_signed_flag_is_ignored_and_the_fields_are_refused() {
+        let n = net(None);
+        // Signed `lockedArt` is an unknown key before activation: an ordinary collection results.
+        n.mine(vec![n.locked("EARLY", 3)]);
+        for node in [&n.a, &n.b] {
+            let c = n.col(node, "EARLY");
+            assert!(!c.locked_art && c.art_hash.is_none() && c.art_attributes.is_none() && !c.public_mint);
+        }
+        // The creator mints their own art into it, as today.
+        n.mine(vec![n.tx(&n.creator, "nft_mint", json!({ "collectionId": n.id("EARLY"), "name": "Mine", "metadataUri": OTHER_ART })).unwrap()]);
+        let t = n.token(&n.b, "EARLY", 1);
+        assert_eq!((t.name.as_str(), t.metadata_uri.as_deref(), t.edition), ("Mine", Some(OTHER_ART), false));
+        // A transaction that carries the payload fields is not admitted by this node…
+        for tx in [n.signed(&n.creator, "nft_create_collection", locked_payload(), 50.0),
+                   n.signed(&n.creator, "nft_mint", TxPayload { nft_art_attributes: Some(json!({})), ..Default::default() }, 5.0)] {
+            assert_eq!(n.a.add_tx_to_mempool_verified(tx).unwrap_err(), LOCKED_EDITION_NOT_ACTIVE_ERROR);
+        }
+        // …and never produced, even if it is already in the mempool.
+        let stale = n.signed(&n.creator, "nft_create_collection", locked_payload(), 50.0);
+        let id = compute_single_tx_hash(&stale);
+        n.a.verified_tx_ids.lock().unwrap().insert(id.clone());
+        n.a.mempool.lock().unwrap().insert(id, stale);
+        assert!(n.a.mine_pending().unwrap().is_none(), "producer filters it out");
+        // But a BLOCK that carries them is judged exactly as the previous release judges it: that
+        // release does not know the fields and drops them when it reads the block. So a tx signed
+        // without the fields, relayed with them added, is valid, and it creates an ordinary collection.
+        let plain = n.signed(&n.creator, "nft_create_collection", TxPayload { nft_locked_art: None, nft_collection_symbol: Some("RELAY".into()), ..locked_payload() }, 50.0);
+        n.a.add_tx_to_mempool_verified(plain).expect("admitted");
+        let mut blk = n.a.mine_pending().unwrap().expect("block produced");
+        blk.txs[0].payload.nft_locked_art = Some(true);
+        blk.txs[0].payload.nft_art_attributes = Some(json!({ "artist": "A" }));
+        let height = blk.header.height;
+        let relayed: BlockV1 = serde_json::from_str(&serde_json::to_string(&blk).unwrap()).unwrap();
+        assert!(has_locked_edition_fields(&relayed.txs[0].payload), "the fields travel in the relayed JSON");
+        n.b.import_block(relayed).expect("valid, as on the previous release");
+        assert_eq!(n.a.get_state_root().unwrap(), n.b.get_state_root().unwrap());
+        let p = pqc_keygen();
+        let c = n.col(&n.b, "RELAY");
+        assert!(!c.locked_art && c.art_hash.is_none() && c.art_attributes.is_none());
+        let stored = n.b.store.get_block(height).unwrap().expect("stored block");
+        assert!(!has_locked_edition_fields(&stored.txs[0].payload), "stored without the fields");
+        // A tx signed WITH the fields fails its signature once they are dropped, as on that release.
+        let with = n.signed(&n.creator, "nft_create_collection", TxPayload { nft_collection_symbol: Some("WITH".into()), ..locked_payload() }, 50.0);
+        let e = n.b.import_block(sealed_block(&n.b, &p.public_key_hex, &p.secret_key_hex, vec![with], None, 1)).unwrap_err();
+        assert!(e.contains("signature"), "{e}");
+        // A CLI envelope that carries them binds exactly as it does on the previous release (which
+        // drops the two fields when it parses the envelope).
+        let mut env = raw("nft_create_collection", TxPayload { nft_locked_art: None, ..locked_payload() });
+        env.signed_payload = Some(json!({ "tx_type": "nft_create_collection", "nonce": 1, "fee": 50.0,
+            "payload": serde_json::to_value(locked_payload()).unwrap() }).to_string());
+        assert!(verify_v2_binding_at(&env, 1).is_ok());
+        set_test_locked_edition(None);
+    }
+
+    #[test]
+    fn every_copy_of_a_locked_edition_gets_the_collection_art_and_a_numbered_name() {
+        let n = net(Some(1));
+        n.mine(vec![n.locked("ED", 4)]);
+        let (cpk, mpk) = (n.creator.public_key_hex.clone(), n.minter.public_key_hex.clone());
+        for node in [&n.a, &n.b] {
+            let c = n.col(node, "ED");
+            assert!(c.locked_art && c.public_mint, "locked, and open to every wallet without publicMint");
+            assert_eq!(c.art_hash.as_deref(), Some(bytes_to_hex(&sha256(ART.as_bytes())).as_str()));
+            assert_eq!((c.image.as_deref(), c.art_attributes.clone(), c.max_supply, c.mint_price), (Some(ART), Some(json!({ "artist": "A" })), Some(4), Some(2.0)));
+        }
+        // 1: another wallet mints and sends its own art, attributes and name — all ignored.
+        let (c0, m0) = (n.balance(&n.b, &cpk), n.balance(&n.b, &mpk));
+        n.mine(vec![n.tx(&n.minter, "nft_mint", json!({ "collectionId": n.id("ED"), "name": "My Fake",
+            "metadataUri": OTHER_ART, "attributes": { "rarity": "legendary" } })).unwrap()]);
+        // 2: the creator cannot add other art either.
+        n.mine(vec![n.tx(&n.creator, "nft_mint", json!({ "collectionId": n.id("ED"), "name": "Creator Special", "metadataUri": "https://example.com/x.png" })).unwrap()]);
+        // 3 and 4: nor through a batch mint.
+        n.mine(vec![n.tx(&n.creator, "nft_batch_mint", json!({ "collectionId": n.id("ED"), "names": ["a", "b"],
+            "uris": [OTHER_ART, "ipfs://x"], "attributes": [{ "x": 1 }, { "x": 2 }] })).unwrap()]);
+        for node in [&n.a, &n.b] {
+            for id in 1..=4u64 {
+                let t = n.token(node, "ED", id);
+                assert_eq!(t.name, format!("ED Edition #{id}"));
+                assert_eq!(t.metadata_uri.as_deref(), Some(ART), "copy {id} carries exactly the collection image");
+                assert_eq!(t.attributes, Some(json!({ "artist": "A" })));
+                assert!(t.edition);
+                assert_eq!(t.owner, if id == 1 { mpk.clone() } else { cpk.clone() });
+            }
+            assert_eq!(n.col(node, "ED").minted, 4);
+            // every read path gives the same art
+            let (page, total) = node.get_nft_tokens_by_collection(&n.id("ED"), 10, 0).unwrap();
+            assert_eq!(total, 4);
+            assert!(page.iter().all(|t| t.metadata_uri.as_deref() == Some(ART) && t.attributes == Some(json!({ "artist": "A" }))));
+            let mine = node.get_nfts_by_owner(&mpk).unwrap();
+            assert_eq!((mine.len(), mine[0].metadata_uri.as_deref()), (1, Some(ART)));
+            // …while the image is stored once, on the collection, not once per copy
+            let (_, stored) = node.nft_store.commitment_entries().unwrap();
+            assert!(stored.iter().all(|t| t.edition && t.metadata_uri.is_none() && t.attributes.is_none()));
+        }
+        // The mint price (2 XRGE) went to the creator; the minter paid price + the 5 XRGE fee.
+        // (Balances taken after block 2; the creator then paid 5 + 10 XRGE of fees for copies 2–4.)
+        assert_eq!(m0 - n.balance(&n.b, &mpk), 7_000_000_000);
+        assert_eq!(n.balance(&n.b, &cpk) + 15_000_000_000 - c0, 2_000_000_000);
+        // Past max supply: single and batch mints change nothing.
+        n.mine(vec![n.tx(&n.minter, "nft_mint", json!({ "collectionId": n.id("ED"), "name": "x" })).unwrap()]);
+        n.mine(vec![n.tx(&n.creator, "nft_batch_mint", json!({ "collectionId": n.id("ED"), "names": ["x"] })).unwrap()]);
+        for node in [&n.a, &n.b] {
+            assert_eq!(n.col(node, "ED").minted, 4);
+            assert!(node.get_nft_token(&n.id("ED"), 5).unwrap().is_none());
+        }
+        // A transfer keeps the art (and does not write a copy into the token).
+        n.mine(vec![n.tx(&n.minter, "nft_transfer", json!({ "collectionId": n.id("ED"), "tokenId": 1, "to": cpk })).unwrap()]);
+        let t = n.token(&n.b, "ED", 1);
+        assert_eq!((t.owner.as_str(), t.metadata_uri.as_deref(), t.name.as_str()), (cpk.as_str(), Some(ART), "ED Edition #1"));
+        assert!(n.b.nft_store.commitment_entries().unwrap().1.iter().all(|t| t.metadata_uri.is_none()));
+        set_test_locked_edition(None);
+    }
+
+    #[test]
+    fn a_batch_that_would_pass_max_supply_mints_nothing() {
+        let n = net(Some(1));
+        n.mine(vec![n.locked("ED", 2)]);
+        n.mine(vec![n.tx(&n.creator, "nft_batch_mint", json!({ "collectionId": n.id("ED"), "names": ["a", "b", "c"] })).unwrap()]);
+        assert_eq!(n.col(&n.b, "ED").minted, 0);
+        n.mine(vec![n.tx(&n.creator, "nft_batch_mint", json!({ "collectionId": n.id("ED"), "names": ["a", "b"] })).unwrap()]);
+        assert_eq!(n.col(&n.b, "ED").minted, 2);
+        assert_eq!(n.token(&n.b, "ED", 2).name, "ED Edition #2");
+        set_test_locked_edition(None);
+    }
+
+    #[test]
+    fn a_locked_create_without_an_inline_image_or_a_max_supply_is_refused() {
+        let n = net(Some(1));
+        let create = |extra: Value| n.create("BAD", extra);
+        n.refused_everywhere(create(json!({ "lockedArt": true, "maxSupply": 5 })), "on-chain image");
+        n.refused_everywhere(create(json!({ "lockedArt": true, "maxSupply": 5, "image": "https://example.com/a.png" })), "on-chain image");
+        n.refused_everywhere(create(json!({ "lockedArt": true, "maxSupply": 5, "image": "ipfs://bafyexample" })), "on-chain image");
+        n.refused_everywhere(create(json!({ "lockedArt": true, "image": ART })), "max supply");
+        let huge = format!("data:image/png;base64,{}", "A".repeat(LOCKED_ART_MAX_IMAGE_BYTES));
+        n.refused_everywhere(create(json!({ "lockedArt": true, "maxSupply": 5, "image": huge })), "at most");
+        assert!(n.a.get_nft_collection(&n.id("BAD")).unwrap().is_none() && n.b.get_nft_collection(&n.id("BAD")).unwrap().is_none());
+        // An ordinary collection keeps every option it has today (no image, no cap, https image).
+        n.mine(vec![n.create("PLAIN", json!({ "image": "https://example.com/a.png" }))]);
+        assert!(!n.col(&n.b, "PLAIN").locked_art);
+        n.mine(vec![n.tx(&n.creator, "nft_mint", json!({ "collectionId": n.id("PLAIN"), "name": "Mine", "metadataUri": OTHER_ART })).unwrap()]);
+        let t = n.token(&n.b, "PLAIN", 1);
+        assert_eq!((t.name.as_str(), t.metadata_uri.as_deref(), t.edition), ("Mine", Some(OTHER_ART), false));
+        set_test_locked_edition(None);
+    }
+
+    #[test]
+    fn from_activation_a_collection_cannot_be_created_twice() {
+        let n = net(Some(1));
+        n.mine(vec![n.locked("ED", 3)]);
+        n.mine(vec![n.tx(&n.minter, "nft_mint", json!({ "collectionId": n.id("ED"), "name": "" })).unwrap()]);
+        let before = n.balance(&n.b, &n.creator.public_key_hex);
+        // The creator signs the same symbol again, unlocked and with other art. This node does
+        // not admit it…
+        let again = n.create("ED", json!({ "image": OTHER_ART, "publicMint": false }));
+        assert!(n.a.add_tx_to_mempool_verified(again.clone()).unwrap_err().contains("already exists"));
+        // …and in a block (here: put straight into the producer's pool) it changes nothing and
+        // costs nothing, on the producer and on the importer.
+        let id = compute_single_tx_hash(&again);
+        n.a.verified_tx_ids.lock().unwrap().insert(id.clone());
+        n.a.mempool.lock().unwrap().insert(id, again.clone());
+        let blk = n.a.mine_pending().unwrap().expect("block produced");
+        assert_eq!(blk.txs.len(), 1, "the duplicate create is in the block");
+        n.b.import_block(serde_json::from_str(&serde_json::to_string(&blk).unwrap()).unwrap()).expect("valid block, no effect");
+        assert_eq!(n.a.get_state_root().unwrap(), n.b.get_state_root().unwrap());
+        for node in [&n.a, &n.b] {
+            let c = n.col(node, "ED");
+            assert!(c.locked_art && c.image.as_deref() == Some(ART) && c.minted == 1, "the stored collection is untouched");
+            assert_eq!(n.token(node, "ED", 1).owner, n.minter.public_key_hex);
+        }
+        assert_eq!(n.balance(&n.b, &n.creator.public_key_hex), before, "no fee for a create that did nothing");
+        // Two creates of one new id in the same block: whichever the block lists first stands.
+        let blk = n.mine(vec![n.locked("TWICE", 3), n.create("TWICE", json!({ "image": OTHER_ART }))]);
+        assert_eq!(blk.txs.len(), 2);
+        let first_is_locked = blk.txs[0].payload.nft_locked_art == Some(true);
+        for node in [&n.a, &n.b] {
+            let c = n.col(node, "TWICE");
+            assert_eq!(c.locked_art, first_is_locked);
+            assert_eq!(c.image.as_deref(), Some(if first_is_locked { ART } else { OTHER_ART }));
+        }
+        set_test_locked_edition(None);
+    }
+
+    /// From activation a CLI envelope binds with the fields, and only with the ones it signed.
+    #[test]
+    fn a_cli_envelope_binds_the_fields_from_activation() {
+        set_test_locked_edition(Some(1));
+        let mut env = raw("nft_create_collection", locked_payload());
+        env.signed_payload = Some(json!({ "tx_type": "nft_create_collection", "nonce": 1, "fee": 50.0,
+            "payload": serde_json::to_value(locked_payload()).unwrap() }).to_string());
+        assert!(verify_v2_binding_at(&env, 1).is_ok());
+        assert!(locked_edition_tx_rule(&env, 1).is_ok());
+        let mut unlocked = env.clone();
+        unlocked.payload.nft_locked_art = None;
+        assert!(verify_v2_binding_at(&unlocked, 1).is_err(), "the signed flag cannot be removed");
+        let mut added = env.clone();
+        added.payload.nft_art_attributes = Some(json!({ "x": 1 }));
+        assert!(verify_v2_binding_at(&added, 1).is_err(), "nor attributes added");
+        set_test_locked_edition(None);
+    }
+
+    /// Lock, unlock and burn of a copy go through the same read-then-write path as a transfer.
+    #[test]
+    fn a_copy_can_be_locked_and_burned_like_any_token() {
+        let n = net(Some(1));
+        n.mine(vec![n.locked("ED", 3)]);
+        n.mine(vec![n.tx(&n.minter, "nft_mint", json!({ "collectionId": n.id("ED"), "name": "" })).unwrap()]);
+        n.mine(vec![n.tx(&n.minter, "nft_lock", json!({ "collectionId": n.id("ED"), "tokenId": 1, "locked": true })).unwrap()]);
+        let t = n.token(&n.b, "ED", 1);
+        assert!(t.locked && t.edition && t.metadata_uri.as_deref() == Some(ART) && t.name == "ED Edition #1");
+        assert!(n.b.nft_store.commitment_entries().unwrap().1.iter().all(|t| t.metadata_uri.is_none() && t.attributes.is_none()));
+        n.mine(vec![n.tx(&n.minter, "nft_lock", json!({ "collectionId": n.id("ED"), "tokenId": 1, "locked": false })).unwrap()]);
+        n.mine(vec![n.tx(&n.minter, "nft_burn", json!({ "collectionId": n.id("ED"), "tokenId": 1 })).unwrap()]);
+        assert!(n.b.get_nft_token(&n.id("ED"), 1).unwrap().is_none());
+        // a burned copy's number is not reused
+        n.mine(vec![n.tx(&n.minter, "nft_mint", json!({ "collectionId": n.id("ED"), "name": "" })).unwrap()]);
+        assert_eq!(n.token(&n.b, "ED", 2).name, "ED Edition #2");
+        set_test_locked_edition(None);
+    }
+
+    #[test]
+    fn before_activation_a_second_create_still_replaces_the_collection() {
+        let n = net(None);
+        n.mine(vec![n.create("OLD", json!({ "image": ART }))]);
+        n.mine(vec![n.create("OLD", json!({ "image": OTHER_ART }))]);
+        assert_eq!(n.col(&n.b, "OLD").image.as_deref(), Some(OTHER_ART), "history replays as it was produced");
+        set_test_locked_edition(None);
+    }
+
+    #[test]
+    fn activation_boundary_judges_by_block_height() {
+        let n = net(Some(2));
+        n.mine(vec![n.locked("ONE", 3)]); // block 1: the flag is ignored
+        assert!(!n.col(&n.b, "ONE").locked_art);
+        n.mine(vec![n.locked("TWO", 3)]); // block 2: active
+        assert!(n.col(&n.b, "TWO").locked_art);
+        set_test_locked_edition(None);
+    }
+
+    /// The state root commits the art: changing only a locked collection's image, or only its
+    /// attributes, changes the root — from the activation height, not below it.
+    #[test]
+    fn the_state_root_commits_the_art_of_locked_collections() {
+        let n = net(Some(5));
+        let pk = "aa".repeat(1952);
+        let save = |image: &str, attrs: Value| n.a.nft_store.save_collection(&NftCollection {
+            collection_id: "col:aaaaaaaaaaaaaaaa:ED".into(), symbol: "ED".into(), name: "Ed".into(), creator: pk.clone(),
+            description: None, image: Some(image.into()), max_supply: Some(3), minted: 0, royalty_bps: 0, royalty_recipient: pk.clone(),
+            frozen: false, created_at: 0, public_mint: true, mint_price: None, token_gate_symbol: None, token_gate_amount: None, discount_pct: None,
+            locked_art: true, art_attributes: Some(attrs), art_hash: Some(bytes_to_hex(&sha256(image.as_bytes()))),
+        }).unwrap();
+        let roots = || (n.a.compute_state_root_for_height(4).unwrap(), n.a.compute_state_root_for_height(5).unwrap());
+        let (r4, r5) = roots();
+        assert_eq!(r4, r5, "with no locked collection the root is the same on both sides of the height");
+        save(ART, json!({ "artist": "A" }));
+        let (below_a, a) = roots();
+        save(OTHER_ART, json!({ "artist": "A" }));
+        let (below_b, b) = roots();
+        save(ART, json!({ "artist": "B" }));
+        let (_, c) = roots();
+        save(ART, json!({ "artist": "A" }));
+        assert_eq!(roots(), (below_a.clone(), a.clone()), "deterministic");
+        assert_ne!(a, b, "a different image is a different root");
+        assert_ne!(a, c, "different attributes are a different root");
+        assert_ne!(a, below_a, "the section is applied from the activation height");
+        assert_eq!(below_a, below_b, "and not below it");
+        // The root hashes the stored image itself, not the stored digest.
+        let mut c = n.a.nft_store.get_collection("col:aaaaaaaaaaaaaaaa:ED").unwrap().unwrap();
+        c.image = Some(OTHER_ART.into()); // art_hash left as the digest of ART
+        n.a.nft_store.save_collection(&c).unwrap();
+        assert_eq!(roots().1, b, "a changed image changes the root whatever art_hash says");
+        set_test_locked_edition(None);
+    }
+
+    /// Transactions made before this upgrade keep their encoding, and so their hash: the two new
+    /// fields are never written when unset.
+    #[test]
+    fn a_historical_transaction_encodes_exactly_as_before() {
+        let old_json = r#"{"version":1,"tx_type":"nft_mint","from_pub_key":"ab","nonce":7,"payload":{"nft_collection_id":"col:ab:ART","nft_token_name":"K#1","nft_metadata_uri":"ipfs://a","nft_attributes":{"eyes":"blue"},"nft_public_mint":null},"fee":5.0,"sig":"cd"}"#;
+        let tx: TxV1 = serde_json::from_str(old_json).unwrap();
+        assert_eq!((tx.payload.nft_locked_art, tx.payload.nft_art_attributes.clone()), (None, None));
+        let bytes = quantum_vault_types::encode_tx_v1(&tx);
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(!text.contains("nft_locked_art") && !text.contains("nft_art_attributes"), "{text}");
+        let again: TxV1 = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(quantum_vault_types::encode_tx_v1(&again), bytes);
+        assert_eq!(compute_single_tx_hash(&again), compute_single_tx_hash(&tx));
+        let all_unset = serde_json::to_string(&TxPayload::default()).unwrap();
+        assert!(!all_unset.contains("nft_locked_art") && !all_unset.contains("nft_art_attributes"));
+    }
+}
+
 #[cfg(test)]
 mod monetary_integrity_tests {
     use super::*;
@@ -16523,6 +17230,7 @@ mod shield_v2_review_node_1_tests {
             game_ready_tx_rule(tx, height).map_err(|e| format!("tx #{i}: {e}"))?;
             token_minting_tx_rule(tx, height).map_err(|e| format!("tx #{i}: {e}"))?;
             nft_royalty_cap_tx_rule(tx, height).map_err(|e| format!("tx #{i}: {e}"))?;
+            locked_edition_tx_rule(tx, height).map_err(|e| format!("tx #{i}: {e}"))?;
             monetary_integrity_tx_rule(tx, height).map_err(|e| format!("tx #{i}: {e}"))?;
             crate::v2_binding::verify_v2_binding_at(tx, height).map_err(|e| format!("tx #{i}: {e}"))?;
         }

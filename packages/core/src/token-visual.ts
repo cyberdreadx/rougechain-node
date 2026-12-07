@@ -65,6 +65,7 @@ const KNOWN_TOKEN_COLORS: Record<string, string> = {
   QETH: "#627EEA",
   QUSDC: "#2EE6A8",
   QBTC: "#F7931A",
+  QSOL: "#9945FF",
 };
 
 export function tokenAccent(symbol: string): string {

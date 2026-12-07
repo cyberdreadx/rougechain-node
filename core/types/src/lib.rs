@@ -64,6 +64,15 @@ pub struct TxPayload {
     pub nft_attributes: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nft_locked: Option<bool>,
+    /// LOCKED_EDITION: `Some(true)` on an `nft_create_collection` makes the collection a locked
+    /// edition (every mint is a copy of the collection's own on-chain image). Before the upgrade's
+    /// activation height the node drops it from imported blocks, as earlier releases do. Omitted
+    /// when unset, so the encoding and hash of every earlier transaction are unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nft_locked_art: Option<bool>,
+    /// LOCKED_EDITION: the attributes every copy of a locked edition carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nft_art_attributes: Option<serde_json::Value>,
     #[serde(default)]
     pub nft_public_mint: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -87,8 +87,8 @@ a minute.
 | RougeChain mainnet (`rougechain-mainnet-1`) | **LIVE** | ML-DSA-65 accounts, transactions and block signatures |
 | R1 production bridge (Base mainnet ⇄ RougeChain) | **LIVE** | Hardened R1 architecture; see [Bridge Security Model](bridge/security-model.md) |
 | XRGE bridge (`BridgeVaultV2`) | **TESTED / USABLE** | Deposit, withdrawal and payout paths tested end-to-end on mainnet |
-| qETH bridge (`RougeBridge`) | **TESTED / USABLE** | Same |
-| qUSDC bridge (`RougeBridge`) | **TESTED / USABLE** | Same |
+| qETH bridge (`RougeBridgeV2`) | **TESTED / USABLE** | Same |
+| qUSDC bridge (`RougeBridgeV2`) | **TESTED / USABLE** | Same |
 | Verified BFT finality (FINALITY_V2, Release 2a) | **LIVE since block 150** | Every block carries its parent's ≥⅔-stake certificate; see [Finality](staking/finality.md) |
 | Player-signed contracts (GAME_READY) | **LIVE since block 150** | Deploy and call signed by the player; see [Smart Contracts](advanced/smart-contracts.md) |
 | Game-ready contracts (GAME_READY 2) | **LIVE since block 160** | Tokens, NFTs, collections and minting, randomness, multi-hop moves; state root covers NFTs and contract state |
@@ -104,7 +104,7 @@ a minute.
 
 The production XRGE bridge **still relies on classical (ECDSA / Safe multisig) authorization on the
 Base side.** It is hardened, capped and monitored, but it is not post-quantum on Base. The ETH/USDC
-contract is owned by a single operator hot key. No bridge component has been externally audited.
+contract (`RougeBridgeV2`, since 2026-12-06) is owned by the same kind of 2-of-3 Safe multisig, with a capped relayer key paying withdrawals. No bridge component has been externally audited.
 
 ## Validators and staking, as they run today
 
@@ -158,7 +158,7 @@ activation height has been chosen for the V3 bridge.
 ## Scope of V3
 
 - V3 changes the **XRGE** withdrawal authorization path on Base to ML-DSA-65.
-- **qETH and qUSDC are outside the V3 scope.** They stay on `RougeBridge` with classical Base-side
+- **qETH and qUSDC are outside the V3 scope.** They stay on `RougeBridgeV2` with classical Base-side
   authorization.
 - **The Bitcoin bridge is a separate system** and is not part of V3. See [Bitcoin Bridge](bridge/btc-bridge.md).
 

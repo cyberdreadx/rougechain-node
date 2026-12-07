@@ -409,6 +409,14 @@ describe("Solana", () => {
     expect(screen.getByRole("button", { name: "BTC" })).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(screen.getByRole("button", { name: "SOL" }));
     expect(await screen.findByText(SOL_DEPOSIT)).toBeInTheDocument();
+    // Withdrawals too: each address bridge answers for itself, not for the Base bridge.
+    await userEvent.click(screen.getByRole("tab", { name: /Withdraw/ }));
+    await userEvent.click(screen.getByRole("button", { name: "qSOL" }));
+    expect(screen.getByText("RougeChain → Solana")).toBeInTheDocument();
+    expect(screen.queryByText("Bridge not configured")).toBeNull();
+    expect(screen.getByLabelText(/Amount/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "qBTC" }));
+    expect(screen.queryByText("Bridge not configured")).toBeNull();
   });
 
   it("deposit: shows this wallet's address, limits and the test-network warning; a manual check posts the signature", async () => {

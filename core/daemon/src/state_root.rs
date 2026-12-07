@@ -288,6 +288,61 @@ pub fn extend_state_root_token_mint(root: &str, entries: &[TokenMintEntry]) -> S
     hex::encode(h.finalize())
 }
 
+const TAG_LOCKED_EDITIONS: &[u8] = b"rougechain.stateroot.locked_editions.v1";
+
+/// One locked-edition collection's art commitment (LOCKED_EDITION).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockedEditionEntry {
+    pub collection_id: String,
+    /// sha256 (hex) of the collection's image.
+    pub art_hash: String,
+    /// The collection's `art_attributes` as JSON text, when set.
+    pub art_attributes_json: Option<String>,
+}
+
+/// LOCKED_EDITION state root: the root so far plus, for every locked collection, the hash of its
+/// image and its attributes, so every node must agree on the art each copy carries. Explicit,
+/// length-prefixed, sorted by collection id. Callers apply it only when at least one locked
+/// collection exists, so the root is unchanged until the first one is created.
+pub fn extend_state_root_locked_editions(root: &str, entries: &[LockedEditionEntry]) -> String {
+    let mut sorted: Vec<&LockedEditionEntry> = entries.iter().collect();
+    sorted.sort_by(|a, b| a.collection_id.as_bytes().cmp(b.collection_id.as_bytes()));
+    let mut h = Sha256::new();
+    h.update(TAG_LOCKED_EDITIONS);
+    field(&mut h, root.as_bytes());
+    h.update((sorted.len() as u64).to_be_bytes());
+    for e in sorted {
+        field(&mut h, e.collection_id.as_bytes());
+        field(&mut h, e.art_hash.as_bytes());
+        match &e.art_attributes_json {
+            Some(a) => { h.update([1u8]); field(&mut h, a.as_bytes()); }
+            None => h.update([0u8]),
+        }
+    }
+    hex::encode(h.finalize())
+}
+
+#[cfg(test)]
+mod locked_edition_root_tests {
+    use super::*;
+
+    fn e(id: &str, hash: &str, attrs: Option<&str>) -> LockedEditionEntry {
+        LockedEditionEntry { collection_id: id.into(), art_hash: hash.into(), art_attributes_json: attrs.map(String::from) }
+    }
+
+    #[test]
+    fn commits_every_field_and_ignores_input_order() {
+        let a = extend_state_root_locked_editions("r", &[e("col:a:X", "h1", None), e("col:b:Y", "h2", Some("{}"))]);
+        assert_eq!(a, extend_state_root_locked_editions("r", &[e("col:b:Y", "h2", Some("{}")), e("col:a:X", "h1", None)]));
+        assert_ne!(a, extend_state_root_locked_editions("r2", &[e("col:a:X", "h1", None), e("col:b:Y", "h2", Some("{}"))]));
+        assert_ne!(a, extend_state_root_locked_editions("r", &[e("col:a:X", "h9", None), e("col:b:Y", "h2", Some("{}"))]));
+        assert_ne!(a, extend_state_root_locked_editions("r", &[e("col:a:X", "h1", Some("")), e("col:b:Y", "h2", Some("{}"))]));
+        assert_ne!(a, extend_state_root_locked_editions("r", &[e("col:a:X", "h1", None), e("col:b:Y", "h2", Some("[]"))]));
+        assert_ne!(a, extend_state_root_locked_editions("r", &[e("col:a:X", "h1", None)]));
+        assert_ne!(a, extend_state_root_locked_editions("r", &[e("col:a:Z", "h1", None), e("col:b:Y", "h2", Some("{}"))]));
+    }
+}
+
 #[cfg(test)]
 mod token_mint_root_tests {
     use super::*;

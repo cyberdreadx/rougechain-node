@@ -28,6 +28,7 @@ import {
   signRequest,
   bindWalletToChain,
   ChainIdMismatchError,
+  stringifyJson,
 } from "./signer.js";
 import { hexToBytes, bytesToHex } from "./utils.js";
 
@@ -247,7 +248,7 @@ export class RougeChain {
     const res = await this.fetchFn(`${this.baseUrl}${path}`, {
       method: "POST",
       headers: this.headers,
-      body: JSON.stringify(body),
+      body: stringifyJson(body),
     });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
@@ -741,6 +742,8 @@ class NftClient {
       tokenGateSymbol: params.tokenGateSymbol,
       tokenGateAmount: params.tokenGateAmount,
       discountPct: params.discountPct,
+      lockedArt: params.lockedArt,
+      artAttributes: params.artAttributes,
     });
     return this.rc.submitTx("/v2/nft/collection/create", tx);
   }
@@ -749,7 +752,8 @@ class NftClient {
     wallet: WalletKeys,
     params: MintNftParams
   ): Promise<ApiResponse> {
-    const tx = createSignedNftMint(await this.rc.bind(wallet), params.collectionId, params.name, {
+    // A locked edition needs no name or art: the node writes the collection's own.
+    const tx = createSignedNftMint(await this.rc.bind(wallet), params.collectionId, params.name ?? "", {
       metadataUri: params.metadataUri,
       attributes: params.attributes,
     });

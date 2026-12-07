@@ -33,6 +33,7 @@ export {
   signTransaction,
   verifyTransaction,
   serializePayload,
+  stringifyJson,
   createSignedTransfer,
   createSignedTokenCreation,
   createSignedTokenMint,

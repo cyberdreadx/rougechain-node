@@ -562,6 +562,8 @@ const BUILTIN_TOKEN_LOGOS: Record<string, string> = {
   ETH: "/tokens/qeth.webp",
   QUSDC: "/tokens/qusdc.webp",
   USDC: "/tokens/qusdc.webp",
+  QSOL: "/tokens/qsol.svg",
+  SOL: "/tokens/qsol.svg",
 };
 
 /** Token avatar: a built-in logo, a ₿ mark for qBTC, else the metadata image (or monogram). */

@@ -7023,15 +7023,30 @@ async fn v2_nft_create_collection(
     }
 
     // V2 binding: the ONLY constructor for signed-payload txs (crate::v2_binding).
-    let tx = match crate::v2_binding::build_v2_tx("nft_create_collection", body.public_key.clone(), chrono::Utc::now().timestamp_millis() as u64, &body.payload, body.signature.clone(), signed_payload) { Ok(t) => t, Err(e) => return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e })))) };
-    // CONTRACT_NFT_ROYALTY: royalties above 100% (or a non-integer royaltyBps) are invalid from activation.
+    // LOCKED_EDITION: before activation the chain ignores `lockedArt`, so the collection would be
+    // created unlocked. Refuse instead of silently creating something else.
     let next_height = state.node.get_tip_height().unwrap_or(0) + 1;
+    let wants_locked = p.get("lockedArt").map(|v| !v.is_null() && v.as_bool() != Some(false)).unwrap_or(false)
+        || p.get("artAttributes").map(|v| !v.is_null()).unwrap_or(false);
+    if wants_locked && !crate::node::locked_edition_active(next_height) {
+        return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({"success": false, "error": "locked editions are not active on this network yet"}))));
+    }
+    let tx = match crate::v2_binding::build_v2_tx_at("nft_create_collection", body.public_key.clone(), chrono::Utc::now().timestamp_millis() as u64, &body.payload, body.signature.clone(), signed_payload, next_height) { Ok(t) => t, Err(e) => return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e })))) };
+    // CONTRACT_NFT_ROYALTY: royalties above 100% (or a non-integer royaltyBps) are invalid from activation.
     if let Err(e) = crate::node::nft_royalty_cap_tx_rule(&tx, next_height) {
+        return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e }))));
+    }
+    // LOCKED_EDITION: a locked create needs an inline image within the cap and a max supply.
+    if let Err(e) = crate::node::locked_edition_local_rule(&tx, next_height).and_then(|_| crate::node::locked_edition_tx_rule(&tx, next_height)) {
         return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e }))));
     }
 
     let creator_short = if body.public_key.len() >= 16 { &body.public_key[..16] } else { &body.public_key };
     let collection_id = format!("col:{}:{}", creator_short, symbol.to_uppercase());
+    // LOCKED_EDITION: from activation a collection id is created once.
+    if crate::node::locked_edition_active(next_height) && state.node.get_nft_collection(&collection_id).ok().flatten().is_some() {
+        return Err((StatusCode::CONFLICT, Json(serde_json::json!({"success": false, "error": format!("collection {} already exists", collection_id)}))));
+    }
 
     let tx_clone = tx.clone();
     state.node.add_tx_to_mempool_verified(tx)

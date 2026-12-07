@@ -118,12 +118,12 @@ authorization on the Base side. The post-quantum **V3** XRGE bridge is built but
 |----------|-------|
 | Decimals | 6 |
 | Bridge Source | Base mainnet (chain id `8453`) |
-| Bridge Contract | `RougeBridge` at `0x0c09C764AdC024497729cd452ECfeE8869d35d83` |
+| Bridge Contract | `RougeBridgeV2` at `0xa2324a7086b4526f761501c4a4b35720b6F7d61f` |
 
 ### qUSDC
 
 **qUSDC** is a bridged representation of USDC (Base mainnet) on RougeChain, using the same
-`RougeBridge` contract. See [USDC Bridge](bridge/usdc-bridge.md).
+`RougeBridgeV2` contract. See [USDC Bridge](bridge/usdc-bridge.md).
 
 > qETH and qUSDC use classical Base-side authorization and are **outside the scope of the V3
 > post-quantum XRGE bridge**.

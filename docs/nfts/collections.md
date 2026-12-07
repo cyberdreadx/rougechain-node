@@ -16,6 +16,31 @@
 
 The collection ID is generated from `creator_pubkey:SYMBOL`.
 
+## Locked editions
+
+> **Not active yet.** Locked editions arrive with the LOCKED_EDITION upgrade, which has no
+> activation height on any network. See the [upgrade schedule](../running-a-node/upgrade-schedule.md#locked-edition).
+
+In an ordinary collection with public minting, the minter chooses the art of the token they mint.
+A **locked edition** fixes the art instead: every token is a copy of the collection's own image.
+
+Create one with `lockedArt: true`, plus:
+
+- **`image`**: the art itself as an inline `data:image/…` URI, at most 32 KiB. A link (`ipfs://`,
+  `https://`) is refused, so the art is fully on-chain.
+- **`maxSupply`**: the edition size, at least 1.
+- **`mintPrice`** *(optional)*: XRGE each minter pays to the creator.
+- **`artAttributes`** *(optional)*: attributes every copy carries, at most 4 KiB of JSON.
+
+Then:
+
+- Any wallet can mint until `maxSupply` is reached.
+- Every copy gets the collection's image and attributes and the name `<collection name> #<token id>`.
+  Whatever name, metadata URI or attributes a minter sends are ignored. This also applies to the
+  creator, for single and batch mints.
+- The collection records `art_hash`, the sha256 of the image.
+- A collection cannot be created a second time, so its art and settings cannot be re-issued.
+
 ## Royalties
 
 Set a `royaltyBps` (basis points — `500` = 5%, `1000` = 10%) when creating a collection to earn on secondary sales. From the CONTRACT_NFT_ROYALTY upgrade, `royaltyBps` must be an integer from `0` to `10000` (100%); a higher value is rejected at creation.
@@ -47,6 +72,9 @@ Pass `royaltyRecipient` at creation to send royalties somewhere other than the c
 | `royalty_bps` | Royalty in basis points |
 | `royalty_recipient` | Wallet that receives royalties (defaults to `creator`) |
 | `frozen` | Whether minting is frozen |
+| `locked_art` | `true` for a locked edition |
+| `art_hash` | sha256 (hex) of the image, for a locked edition |
+| `art_attributes` | Attributes every copy of a locked edition carries |
 | `total_minted` | Number of tokens minted |
 
 ## Freezing a Collection

@@ -6,8 +6,8 @@
 > **reopened 2026-10-05**); the manual claim route is **closed at the public endpoint**. The bridge is
 > operator-run (deposit watcher, relayers, `bridge_mint` key) and **has not been externally audited**.
 > Base-side authorization is **classical**: XRGE uses a Safe multisig plus a capped relayer
-> key; qETH/qUSDC (`RougeBridge`) use a single operator owner/release key, with a 2-of-3 Safe multisig
-> guardian that can pause the bridge and cancel queued large releases. The post-quantum **V3 XRGE bridge is built but NOT activated** — see
+> key; qETH/qUSDC (`RougeBridgeV2`, since 2026-12-06) use the same model: a 2-of-3 Safe multisig owner
+> and a capped relayer key. The post-quantum **V3 XRGE bridge is built but NOT activated** — see
 > [V3 Post-Quantum XRGE Bridge](v3-xrge-bridge.md) and [Status & Roadmap](../status.md).
 
 RougeChain has two separate bridge systems:
@@ -29,7 +29,7 @@ RougeChain supports bridging assets between **Base mainnet** (EVM, chain id `845
 | XRGE      | XRGE            | 18 (EVM) / whole units (L1) | Both ways |
 | USDC      | qUSDC           | 6        | Both ways |
 
-> XRGE uses the `BridgeVaultV2` contract; ETH and USDC use the `RougeBridge` contract.
+> XRGE uses the `BridgeVaultV2` contract; ETH and USDC use the `RougeBridgeV2` contract.
 
 ## How It Works
 
@@ -63,7 +63,7 @@ See [Bridge Security Model](security-model.md) for the full trust model. In shor
 
 - **Client-side signing** — Private keys never leave the browser. Withdraw transactions are signed locally using ML-DSA-65
 - **Classical Base-side authorization** — releases on Base are authorized by ECDSA keys (capped hot relayer under a Safe multisig). This is hardened but not post-quantum; V3 changes it for XRGE only, once activated
-- **RougeBridge contract** — Pausable, with guardian role for emergencies, timelock on large withdrawals
+- **RougeBridgeV2 contract** — Owned by a 2-of-3 Safe multisig; pausable; the relayer key pays only inside per-token limits, and larger releases wait 24 hours
 - **Relayer authentication** — The relayer uses a `BRIDGE_RELAYER_SECRET` for API authentication
 - **Replay protection** — Claimed transaction hashes are persisted to prevent double-claims; refunds use a `refund:<txId>` key so they can't be issued twice
 - **EVM signature verification** — manual ETH claims require an EVM `personal_sign`; auto-claims re-verify the deposit tx on-chain (sender, amount, confirmations)

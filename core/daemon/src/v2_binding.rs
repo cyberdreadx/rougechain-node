@@ -68,13 +68,29 @@ pub fn make_pool_id(token_a: &str, token_b: &str) -> String {
 /// TOKEN_MINTING (the historical derivation). Errors only for a type that the API never builds
 /// from a signed payload.
 pub fn derive_v2_fields(tx_type: &str, p: &Value) -> Result<(TxPayload, f64), String> {
-    derive(tx_type, p, false)
+    derive(tx_type, p, false, false)
 }
 
 /// Derive `(payload, fee)` for a transaction that will be judged at block `height` — the
 /// derivation consensus uses. Identical to [`derive_v2_fields`] before TOKEN_MINTING activates.
 pub fn derive_v2_fields_at(tx_type: &str, p: &Value, height: u64) -> Result<(TxPayload, f64), String> {
-    derive(tx_type, p, crate::node::token_minting_active(height))
+    derive(tx_type, p, crate::node::token_minting_active(height), crate::node::locked_edition_active(height))
+}
+
+/// LOCKED_EDITION: the signed `lockedArt` (bool) / `artAttributes` (any JSON) of an
+/// nft_create_collection. `lockedArt` absent, null or false → not locked (field omitted);
+/// anything else that is not a bool is refused. `artAttributes` without `lockedArt: true` is
+/// refused. (The image, max-supply and size rules are checked on the payload by
+/// `node::locked_edition_tx_rule`, which also covers CLI envelopes.)
+fn derive_locked_art_fields(p: &Value) -> Result<(Option<bool>, Option<Value>), String> {
+    let locked = match p.get("lockedArt") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err("lockedArt must be a boolean".into()),
+    };
+    let attrs = p.get("artAttributes").filter(|v| !v.is_null()).cloned();
+    if attrs.is_some() && !locked { return Err("artAttributes requires lockedArt: true".into()); }
+    Ok((if locked { Some(true) } else { None }, attrs))
 }
 
 /// TOKEN_MINTING: the signed `mintable` (bool) / `max_supply` (integer) of a create_token.
@@ -101,7 +117,7 @@ fn derive_mint_fields(p: &Value) -> Result<(Option<bool>, Option<u64>), String> 
     Ok((if mintable { Some(true) } else { None }, max_supply))
 }
 
-fn derive(tx_type: &str, p: &Value, token_minting: bool) -> Result<(TxPayload, f64), String> {
+fn derive(tx_type: &str, p: &Value, token_minting: bool, locked_edition: bool) -> Result<(TxPayload, f64), String> {
     let d = TxPayload::default();
     Ok(match tx_type {
         "transfer" => {
@@ -152,7 +168,12 @@ fn derive(tx_type: &str, p: &Value, token_minting: bool) -> Result<(TxPayload, f
                 amount_a: Some(amount_in), min_amount_out: Some(u(p, "min_amount_out")), ..d }, 1.0)
         }
         "stake" | "unstake" => (TxPayload { amount: Some(u(p, "amount")), ..d }, 1.0),
-        "nft_create_collection" => (TxPayload {
+        "nft_create_collection" => {
+            // Before LOCKED_EDITION the signed `lockedArt` / `artAttributes` are ignored, exactly
+            // as any unknown key always was.
+            let (nft_locked_art, nft_art_attributes) = if locked_edition { derive_locked_art_fields(p)? } else { (None, None) };
+            (TxPayload {
+            nft_locked_art, nft_art_attributes,
             nft_collection_symbol: Some(s(p, "symbol")), nft_collection_name: Some(s(p, "name")),
             nft_description: opt_s(p, "description"), nft_image: opt_s(p, "image"),
             nft_max_supply: opt_u(p, "maxSupply"),
@@ -162,7 +183,7 @@ fn derive(tx_type: &str, p: &Value, token_minting: bool) -> Result<(TxPayload, f
             nft_token_gate_symbol: opt_s(p, "tokenGateSymbol"), nft_token_gate_amount: opt_f(p, "tokenGateAmount"),
             nft_discount_pct: opt_u(p, "discountPct").map(|v| v as u32),
             ..d
-        }, 50.0),
+        }, 50.0) },
         "nft_mint" => (TxPayload {
             nft_collection_id: Some(s(p, "collectionId")), nft_token_name: Some(s(p, "name")),
             nft_metadata_uri: opt_s(p, "metadataUri"), nft_attributes: p.get("attributes").cloned(), ..d
@@ -251,15 +272,15 @@ pub fn is_cli_envelope(p: &Value) -> bool {
 /// mempool and producer use [`verify_v2_binding_at`].
 #[cfg(test)]
 pub fn verify_v2_binding(tx: &TxV1) -> Result<(), String> {
-    verify_binding(tx, false, false)
+    verify_binding(tx, false, false, false)
 }
 
 /// Binding check for a transaction judged in the block at `height`.
 pub fn verify_v2_binding_at(tx: &TxV1, height: u64) -> Result<(), String> {
-    verify_binding(tx, crate::node::token_minting_active(height), crate::shield_v2::shield_v2_active(height))
+    verify_binding(tx, crate::node::token_minting_active(height), crate::shield_v2::shield_v2_active(height), crate::node::locked_edition_active(height))
 }
 
-fn verify_binding(tx: &TxV1, token_minting: bool, shield_v2: bool) -> Result<(), String> {
+fn verify_binding(tx: &TxV1, token_minting: bool, shield_v2: bool, locked_edition: bool) -> Result<(), String> {
     let Some(sp) = tx.signed_payload.as_deref() else { return Ok(()) };
     let p: Value = serde_json::from_str(sp).map_err(|e| format!("signed_payload is not valid JSON: {}", e))?;
     if !p.is_object() { return Err("signed_payload is not a JSON object".into()); }
@@ -280,10 +301,15 @@ fn verify_binding(tx: &TxV1, token_minting: bool, shield_v2: bool) -> Result<(),
             payload.shield_v2_body = None;
             payload.shield_v2_proof = None;
         }
+        if !locked_edition {
+            // LOCKED_EDITION: same reason — the previous release's `TxPayload` drops these two.
+            payload.nft_locked_art = None;
+            payload.nft_art_attributes = None;
+        }
         if tx.payload != payload { return Err(format!("{} payload does not match its signed envelope", tx.tx_type)); }
         return Ok(());
     }
-    let (payload, fee) = derive(&tx.tx_type, &p, token_minting)?;
+    let (payload, fee) = derive(&tx.tx_type, &p, token_minting, locked_edition)?;
     if tx.payload != payload { return Err(format!("{} payload does not match its signed_payload", tx.tx_type)); }
     if tx.fee != fee { return Err(format!("{} fee {} does not match the fee bound to its signed_payload ({})", tx.tx_type, tx.fee, fee)); }
     Ok(())

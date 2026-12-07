@@ -21,8 +21,45 @@ function sortKeysDeep(obj: unknown): unknown {
   return obj;
 }
 
+/**
+ * `JSON.stringify` that writes `bigint` values as bare JSON integers (exact digits), so u64
+ * amounts above `Number.MAX_SAFE_INTEGER` can be signed and posted without rounding. For any
+ * value with no bigint in it the output is byte-identical to `JSON.stringify`, so existing
+ * signatures are unchanged. The node parses these as exact u64 (serde_json).
+ */
+export function stringifyJson(value: unknown): string {
+  if (!containsBigInt(value)) return JSON.stringify(value);
+  return enc(value, true) ?? "null";
+}
+
+function containsBigInt(v: unknown, depth = 0): boolean {
+  if (typeof v === "bigint") return true;
+  if (depth > 64 || v === null || typeof v !== "object") return false;
+  if (Array.isArray(v)) return v.some((x) => containsBigInt(x, depth + 1));
+  for (const k of Object.keys(v)) if (containsBigInt((v as Record<string, unknown>)[k], depth + 1)) return true;
+  return false;
+}
+
+/** Mirrors JSON.stringify: undefined/functions/symbols are skipped in objects and become null in arrays. */
+function enc(v: unknown, top = false): string | undefined {
+  if (typeof v === "bigint") return v.toString();
+  if (v !== null && typeof v === "object" && typeof (v as { toJSON?: unknown }).toJSON === "function") {
+    return enc((v as { toJSON(): unknown }).toJSON(), top);
+  }
+  if (Array.isArray(v)) return "[" + v.map((x) => enc(x) ?? "null").join(",") + "]";
+  if (v !== null && typeof v === "object") {
+    const parts: string[] = [];
+    for (const k of Object.keys(v)) {
+      const s = enc((v as Record<string, unknown>)[k]);
+      if (s !== undefined) parts.push(JSON.stringify(k) + ":" + s);
+    }
+    return "{" + parts.join(",") + "}";
+  }
+  return JSON.stringify(v) as string | undefined;
+}
+
 export function serializePayload(payload: TransactionPayload): Uint8Array {
-  const json = JSON.stringify(sortKeysDeep(payload));
+  const json = stringifyJson(sortKeysDeep(payload));
   return new TextEncoder().encode(json);
 }
 
@@ -437,8 +474,13 @@ export function createSignedNftCreateCollection(
     tokenGateSymbol?: string;
     tokenGateAmount?: number;
     discountPct?: number;
+    /** Locked edition: every mint is a copy of `image`. Needs an inline image and `maxSupply`. */
+    lockedArt?: boolean;
+    /** Attributes every copy of a locked edition carries. Needs `lockedArt`. */
+    artAttributes?: unknown;
   } = {}
 ): SignedTransaction {
+  assertLockedEdition(opts);
   return buildAndSign(wallet, {
     type: "nft_create_collection",
     symbol,
@@ -454,13 +496,49 @@ export function createSignedNftCreateCollection(
     tokenGateSymbol: opts.tokenGateSymbol,
     tokenGateAmount: opts.tokenGateAmount,
     discountPct: opts.discountPct,
+    // Locked edition (omitted from the signed bytes when unset, so other signatures are unchanged).
+    lockedArt: opts.lockedArt ? true : undefined,
+    artAttributes: opts.artAttributes ?? undefined,
   });
+}
+
+/** Largest inline image a locked edition may carry (the node's limit). */
+export const LOCKED_ART_MAX_IMAGE_BYTES = 32 * 1024;
+/** Largest `artAttributes`, as JSON text (the node's limit). */
+export const LOCKED_ART_MAX_ATTRIBUTES_BYTES = 4096;
+
+/** The node's rules for a locked edition, checked before signing so the error is immediate. */
+function assertLockedEdition(opts: { lockedArt?: boolean; artAttributes?: unknown; image?: string; maxSupply?: number }): void {
+  if (!opts.lockedArt) {
+    if (opts.artAttributes !== undefined && opts.artAttributes !== null) {
+      throw new Error("artAttributes requires lockedArt: true");
+    }
+    return;
+  }
+  const image = opts.image ?? "";
+  if (!/^data:image\/[A-Za-z0-9+.-]+(;[^,]*)?,.+/s.test(image)) {
+    throw new Error("a locked edition needs an on-chain image: a data:image/… URI (not ipfs or https)");
+  }
+  const bytes = new TextEncoder().encode(image).length;
+  if (bytes > LOCKED_ART_MAX_IMAGE_BYTES) {
+    throw new Error(`a locked edition's image must be at most ${LOCKED_ART_MAX_IMAGE_BYTES} bytes (got ${bytes})`);
+  }
+  if (!Number.isSafeInteger(opts.maxSupply) || (opts.maxSupply as number) < 1) {
+    throw new Error("a locked edition needs a max supply of at least 1");
+  }
+  if (opts.artAttributes !== undefined && opts.artAttributes !== null) {
+    const len = new TextEncoder().encode(JSON.stringify(opts.artAttributes)).length;
+    if (len > LOCKED_ART_MAX_ATTRIBUTES_BYTES) {
+      throw new Error(`artAttributes must be at most ${LOCKED_ART_MAX_ATTRIBUTES_BYTES} bytes of JSON (got ${len})`);
+    }
+  }
 }
 
 export function createSignedNftMint(
   wallet: WalletKeys,
   collectionId: string,
-  name: string,
+  /** May be "" for a locked edition: the node names each copy itself. */
+  name: string = "",
   opts: { metadataUri?: string; attributes?: unknown } = {}
 ): SignedTransaction {
   return buildAndSign(wallet, {

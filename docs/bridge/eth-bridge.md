@@ -4,7 +4,7 @@ Bridge ETH from Base mainnet to RougeChain as **qETH**, and back.
 
 > **Status: LIVE (hardened R1 bridge), tested end-to-end; deposits reopened 2026-10-05** through
 > the contract's `depositETH` with automatic claiming. qETH uses classical Base-side authorization
-> (the RougeBridge owner and release key is a single operator hot key; unaudited) and is **outside the
+> (`RougeBridgeV2`: Safe 2-of-3 multisig owner, capped relayer key; unaudited) and is **outside the
 > scope of the V3 post-quantum XRGE bridge**.
 
 ## Deposit (ETH → qETH)

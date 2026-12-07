@@ -320,7 +320,7 @@ function BridgeApp({
                     wallet={{ publicKey: wallet.signingPublicKey, privateKey: wallet.signingPrivateKey || undefined }}
                     balances={balances}
                     myBaseAddress={myBase.address}
-                    available={current === "XRGE" ? xrge.enabled : config.enabled}
+                    available={current === "XRGE" ? xrge.enabled : current === "BTC" ? other.btc : current === "SOL" ? other.sol : config.enabled}
                     onDone={onDone}
                   />
                 )}

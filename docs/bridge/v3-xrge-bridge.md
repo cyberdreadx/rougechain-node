@@ -53,7 +53,7 @@ move XRGE, or weaken the vault's controls.
 
 ## Out of scope
 
-- **qETH and qUSDC** stay on `RougeBridge` with classical Base-side authorization.
+- **qETH and qUSDC** stay on `RougeBridgeV2` with classical Base-side authorization.
 - **Bitcoin / qBTC** is a separate bridge and is not part of V3.
 
 ## Known limitations (to be reviewed by auditors)

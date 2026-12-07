@@ -17,8 +17,9 @@ polling loop:
 
 ## Requirements
 
-- **Custody wallet**: the EVM address that holds bridge liquidity. Its private key
-  signs releases and it must hold enough ETH/XRGE (plus gas) to pay out withdrawals.
+- **Relayer key**: the key set as `relayer` on `RougeBridgeV2` (`BRIDGE_CUSTODY_PRIVATE_KEY`).
+  It signs releases and needs only gas; the funds sit in the bridge contract, which a
+  2-of-3 Safe multisig owns. XRGE releases use the separate `XRGE_RELAYER_PRIVATE_KEY`.
 - **RougeBridge contract**: a valid `ROUGE_BRIDGE_ADDRESS` is mandatory. The relayer
   runs a startup preflight (chain id, contract code, owner, paused state, USDC support)
   and refuses to start if any check fails. All qETH/qUSDC payouts are released through
@@ -47,7 +48,8 @@ cp bridge-relayer.env.example bridge-relayer.env
 | `POLL_INTERVAL_MS` | Poll interval (default 5000) |
 | `CONFIRMATIONS` | Confirmations before acting on a tx (default 2) |
 | `AUTO_REFUND` | Auto-refund failed withdrawals (default **`false`**). Even when `true`, qETH/qUSDC refunds are gated by `RougeBridge.processedL1Txs` (RPC failure → refused) and XRGE by the vault's processed guard |
-| `ROUGE_BRIDGE_OWNER` | Optional expected `RougeBridge.owner()`; defaults to the custody key's address (checked at startup) |
+| `ROUGE_BRIDGE_OWNER` | Optional expected `owner()`. On the old `RougeBridge` it defaulted to the signing key's address. On `RougeBridgeV2` the signing key must be the contract's `relayer` and the owner is a separate account; both are checked at startup |
+| `ROUGE_BRIDGE_LEGACY_ADDRESS` | The retired `RougeBridge` address, so withdrawals it already paid are never paid again from V2 |
 | `BRIDGE_USDC_ADDRESS` | Optional; if set it must equal the built-in per-chain Base USDC address (checked at startup) |
 | `ALERT_WEBHOOK_URL` | Optional Slack/Discord webhook for failure alerts |
 | `DEPOSIT_WATCHER` | Enable deposit auto-claim (default `true`) |

@@ -106,6 +106,10 @@ export interface TransactionPayload {
   tokenGateSymbol?: string;
   tokenGateAmount?: number;
   discountPct?: number;
+  /** nft_create_collection: locked edition (every mint is a copy of the collection's image). */
+  lockedArt?: boolean;
+  /** nft_create_collection: attributes every copy of a locked edition carries. */
+  artAttributes?: unknown;
   // Allowance fields
   spender?: string;
   owner?: string;
@@ -308,6 +312,12 @@ export interface NftCollection {
   token_gate_symbol?: string;
   token_gate_amount?: number;
   discount_pct?: number;
+  /** Locked edition: every token is a copy of `image`; a minter cannot supply other art. */
+  locked_art?: boolean;
+  /** sha256 (hex) of `image`, set for a locked edition. */
+  art_hash?: string | null;
+  /** Attributes every copy of a locked edition carries. */
+  art_attributes?: unknown;
 }
 
 export interface NftToken {
@@ -321,6 +331,8 @@ export interface NftToken {
   locked: boolean;
   minted_at: number;
   transferred_at: number;
+  /** True for a copy of a locked edition (its art is the collection's). */
+  edition?: boolean;
 }
 
 // ===== Validators =====
@@ -639,12 +651,24 @@ export interface CreateNftCollectionParams {
   tokenGateSymbol?: string;
   tokenGateAmount?: number;
   discountPct?: number;
+  /**
+   * Create a locked edition: every mint is a copy of `image`, named "<name> #<token id>", and any
+   * wallet may mint (at `mintPrice`, up to `maxSupply`). Requires `image` to be an inline
+   * `data:image/…` URI of at most 32 KiB and `maxSupply` to be set. Only on networks where the
+   * LOCKED_EDITION upgrade is active; elsewhere the node refuses the request.
+   */
+  lockedArt?: boolean;
+  /** Attributes every copy of a locked edition carries (at most 4 KiB of JSON). Needs `lockedArt`. */
+  artAttributes?: unknown;
 }
 
 export interface MintNftParams {
   collectionId: string;
-  name: string;
+  /** Ignored for a locked edition (the node names the copy); required otherwise. */
+  name?: string;
+  /** Ignored for a locked edition. */
   metadataUri?: string;
+  /** Ignored for a locked edition. */
   attributes?: unknown;
 }
 
@@ -889,7 +913,8 @@ export interface ContractAttach {
 /** An attachment as it is signed and sent to the node. */
 export interface NormalizedContractAttach {
   symbol: string;
-  amount: number;
+  /** `number` up to Number.MAX_SAFE_INTEGER, `bigint` above it (signed as exact JSON digits). */
+  amount: number | bigint;
 }
 
 export interface ExecuteContractOptions {

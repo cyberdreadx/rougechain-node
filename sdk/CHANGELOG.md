@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.17.0
+
+Locked-edition NFT collections. They need the node's LOCKED_EDITION upgrade, which is not active on any network yet; until it is, the node refuses a `lockedArt` create with `locked editions are not active on this network yet`.
+
+### Added
+- `nft.createCollection({ lockedArt: true, image, maxSupply, mintPrice, artAttributes })`: every mint is a copy of `image`. The SDK checks the node's rules before signing: `image` must be an inline `data:image/…` URI of at most 32 KiB, `maxSupply` at least 1, `artAttributes` at most 4 KiB of JSON.
+- `NftCollection.locked_art`, `art_hash`, `art_attributes`; `NftToken.edition`.
+- `LOCKED_ART_MAX_IMAGE_BYTES`, `LOCKED_ART_MAX_ATTRIBUTES_BYTES`.
+
+### Changed
+- `nft.mint({ collectionId })`: `name` is now optional (the node names each copy of a locked edition itself). For an ordinary collection pass `name` as before.
+- Signatures of existing calls are unchanged: the new fields are left out of the signed bytes when unset.
+
+## 1.16.0
+
+Amounts above `Number.MAX_SAFE_INTEGER` (≈ 9,007,199 XRGE in quanta) can now be signed and sent exactly. The node already reads `attach.amount` and contract arguments as u64; only the SDK's JSON encoding held them back.
+
+### Added
+- `stringifyJson(value)`: `JSON.stringify` that writes `bigint` values as bare JSON integers. Without a bigint in the value, its output is byte-identical to `JSON.stringify`, so every existing signature is unchanged.
+
+### Changed
+- `serializePayload` and the SDK's POST bodies use `stringifyJson`, so a `bigint` anywhere in a payload (for example a contract argument such as `price`) is signed and posted as exact digits.
+- `normalizeContractAttach` accepts amounts up to u64::MAX as `bigint` or a decimal string. Amounts up to `Number.MAX_SAFE_INTEGER` still come back as a `number` (same wire format as before); larger ones come back as a `bigint`. `NormalizedContractAttach.amount` is now `number | bigint`. An unsafe `number` (a float past 2^53, possibly already rounded) is still refused.
+
 ## 1.15.0
 
 Signatures now commit to the network. Every payload the SDK signs — transactions and signed requests (mail, messenger, names, social, push, contracts) — carries `chainId`, the exact chain id of the target network (`"rougechain-mainnet-1"` or `"rougechain-devnet-1"`), inside the signed bytes, so a signature is valid on that one network only. Nodes from the next release refuse a payload whose `chainId` is not theirs; nodes that do not know the field ignore it, so this release works against current nodes too.
