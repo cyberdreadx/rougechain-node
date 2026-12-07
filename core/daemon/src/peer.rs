@@ -219,7 +219,7 @@ pub fn apply_peer_blocks(node: &L1Node, peer_url: &str, mut peer_blocks: Vec<Blo
     if let Some(pg) = peer_blocks.iter().find(|b| b.header.height == 0) {
         if pg.hash != our_genesis.hash {
             return Err(format!("Peer {} genesis {} != ours {} — incompatible chain, refusing sync", peer_url,
-                &pg.hash[..16.min(pg.hash.len())], &our_genesis.hash[..16.min(our_genesis.hash.len())]));
+                crate::textutil::short(&pg.hash, 16), crate::textutil::short(&our_genesis.hash, 16)));
         }
     }
 

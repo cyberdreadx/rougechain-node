@@ -107,6 +107,7 @@ const PROMPTS: [string, boolean][] = [
 ];
 const COMPATIBLE = ["claude", "cursor", "custom"] as const;
 const RESOURCES: [string, string][] = [
+  ["skill", "https://rougechain.io/skill.md"],
   ["source", "https://github.com/cyberdreadx/rougechain-node/tree/main/mcp-server"],
   ["docs", "https://docs.rougechain.io/advanced/mcp-server.html"],
   ["sdk", "https://www.npmjs.com/package/@rougechain/sdk"],

@@ -29,6 +29,7 @@ mod shield_v2;
 mod upgrades;
 mod chain_binding;
 mod amm_integrity;
+mod textutil;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -822,7 +823,7 @@ async fn main() -> Result<(), String> {
         // and point at the fix. (See docs/staking/becoming-validator.md.)
         {
             let node_pk = node.get_node_public_key();
-            let short = &node_pk[..16.min(node_pk.len())];
+            let short = crate::textutil::short(&node_pk, 16);
             let staked = node
                 .get_validator_set()
                 .map(|(set, _total)| set.iter().any(|(pk, vs)| pk == &node_pk && vs.stake > 0))
@@ -2504,7 +2505,7 @@ async fn get_token_transactions(
                 
                 // Use signature as unique tx identifier (truncated for display)
                 let tx_hash = if tx.sig.len() > 32 {
-                    format!("{}...", &tx.sig[..32])
+                    format!("{}...", crate::textutil::short(&tx.sig, 32))
                 } else {
                     tx.sig.clone()
                 };
@@ -7041,7 +7042,7 @@ async fn v2_nft_create_collection(
         return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e }))));
     }
 
-    let creator_short = if body.public_key.len() >= 16 { &body.public_key[..16] } else { &body.public_key };
+    let creator_short = crate::textutil::short(&body.public_key, 16);
     let collection_id = format!("col:{}:{}", creator_short, symbol.to_uppercase());
     // LOCKED_EDITION: from activation a collection id is created once.
     if crate::node::locked_edition_active(next_height) && state.node.get_nft_collection(&collection_id).ok().flatten().is_some() {
@@ -8245,9 +8246,9 @@ async fn process_bridge_reclaim(
 
     if !requested_recipient.is_empty() && requested_recipient != bound_recipient {
         eprintln!("[bridge-reclaim] request recipient {} != on-chain recipient {} — using on-chain",
-            &requested_recipient[..20.min(requested_recipient.len())], &bound_recipient[..20.min(bound_recipient.len())]);
+            crate::textutil::short(&requested_recipient, 20), crate::textutil::short(&bound_recipient, 20));
     }
-    eprintln!("[bridge-reclaim] Minting tx {} -> {} {} for {}", tx_hash_hex, amount_units, mint_symbol, &bound_recipient[..20.min(bound_recipient.len())]);
+    eprintln!("[bridge-reclaim] Minting tx {} -> {} {} for {}", tx_hash_hex, amount_units, mint_symbol, crate::textutil::short(&bound_recipient, 20));
     use quantum_vault_crypto::{bytes_to_hex, sha256};
     use quantum_vault_types::encode_tx_v1;
     // SECURITY: atomically reserve the Base tx BEFORE minting (released only if the mint fails).
@@ -8670,8 +8671,9 @@ fn decode_rouge_bridge_releases(logs: &[serde_json::Value], rouge_bridge: &str) 
         let data = log.get("data").and_then(|v| v.as_str()).unwrap_or("0x").trim_start_matches("0x").to_lowercase();
         if data.len() < 128 { continue; }
         // uint256 word; a value above u128::MAX cannot be a real payout and is skipped.
-        let amount = match u128::from_str_radix(&data[..64], 16) { Ok(a) => a, Err(_) => continue };
-        let l1_tx_id = format!("0x{}", &data[64..128]);
+        let amount = match data.get(..64).and_then(|w| u128::from_str_radix(w, 16).ok()) { Some(a) => a, None => continue };
+        let Some(l1_word) = data.get(64..128) else { continue };
+        let l1_tx_id = format!("0x{}", l1_word);
         if t0 == t_eth && topics.len() >= 2 {
             out.push(RougeBridgeRelease {
                 recipient: topic_to_address(topics[1].as_str().unwrap_or("")),
@@ -10036,7 +10038,7 @@ async fn bridge_withdrawal_refund(
         tx_id,
         w.amount_units,
         w.token_symbol,
-        &w.owner_pubkey[..20.min(w.owner_pubkey.len())]
+        crate::textutil::short(&w.owner_pubkey, 20)
     );
 
     use quantum_vault_crypto::{bytes_to_hex, sha256};
@@ -10182,7 +10184,7 @@ async fn v2_shielded_transfer(
             Ok(true) => {
                 return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({
                     "success": false,
-                    "error": format!("double-spend detected: nullifier {} already spent", &nullifier[..16.min(nullifier.len())])
+                    "error": format!("double-spend detected: nullifier {} already spent", crate::textutil::short(&nullifier, 16))
                 }))));
             }
             Err(e) => {
@@ -10282,7 +10284,7 @@ async fn v2_unshield(
             Ok(true) => {
                 return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({
                     "success": false,
-                    "error": format!("nullifier {} already spent", &nullifier[..16.min(nullifier.len())])
+                    "error": format!("nullifier {} already spent", crate::textutil::short(&nullifier, 16))
                 }))));
             }
             Err(e) => {

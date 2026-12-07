@@ -417,6 +417,7 @@
     "supported": "Supported",
     "resourcesTitle": "Resources",
     "resources": {
+      "skill": { "title": "Agent skill file", "sub": "A step-by-step guide your agent can read" },
       "source": { "title": "MCP server source", "sub": "View on GitHub" },
       "docs": { "title": "Documentation", "sub": "Full setup and API guide" },
       "sdk": { "title": "@rougechain/sdk", "sub": "TypeScript SDK on npm" },

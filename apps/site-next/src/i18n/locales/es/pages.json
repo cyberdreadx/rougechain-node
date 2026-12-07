@@ -417,6 +417,7 @@
     "supported": "Compatible",
     "resourcesTitle": "Recursos",
     "resources": {
+      "skill": { "title": "Archivo de skill para agentes", "sub": "Una guía paso a paso que tu agente puede leer" },
       "source": { "title": "Código del servidor MCP", "sub": "Ver en GitHub" },
       "docs": { "title": "Documentación", "sub": "Guía completa de configuración y API" },
       "sdk": { "title": "@rougechain/sdk", "sub": "SDK de TypeScript en npm" },

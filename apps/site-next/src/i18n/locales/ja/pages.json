@@ -416,6 +416,7 @@
     "supported": "対応",
     "resourcesTitle": "リソース",
     "resources": {
+      "skill": { "title": "エージェント用スキルファイル", "sub": "エージェントが読める手順ガイド" },
       "source": { "title": "MCP サーバーのソース", "sub": "GitHub で見る" },
       "docs": { "title": "ドキュメント", "sub": "セットアップと API の完全ガイド" },
       "sdk": { "title": "@rougechain/sdk", "sub": "npm の TypeScript SDK" },

@@ -416,6 +416,7 @@
     "supported": "已支持",
     "resourcesTitle": "资源",
     "resources": {
+      "skill": { "title": "智能体技能文件", "sub": "供智能体阅读的分步指南" },
       "source": { "title": "MCP 服务器源码", "sub": "在 GitHub 上查看" },
       "docs": { "title": "文档", "sub": "完整的设置与 API 指南" },
       "sdk": { "title": "@rougechain/sdk", "sub": "npm 上的 TypeScript SDK" },

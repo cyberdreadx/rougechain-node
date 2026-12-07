@@ -41,7 +41,7 @@ pub struct NftCollection {
 impl NftCollection {
     pub fn make_collection_id(creator: &str, symbol: &str) -> String {
         let short = if creator.len() >= 16 {
-            &creator[..16]
+            crate::textutil::short(creator, 16)
         } else {
             creator
         };

@@ -1281,7 +1281,7 @@ impl L1Node {
                 .map_err(|e| format!("Failed to read node keys: {}", e))?;
             let keys: PQKeypair = serde_json::from_str(&data)
                 .map_err(|e| format!("Failed to parse node keys: {}", e))?;
-            eprintln!("[node] Loaded persisted node keys (pub: {}...)", &keys.public_key_hex[..16.min(keys.public_key_hex.len())]);
+            eprintln!("[node] Loaded persisted node keys (pub: {}...)", crate::textutil::short(&keys.public_key_hex, 16));
             Ok(keys)
         } else {
             let keys = pqc_keygen();
@@ -1291,7 +1291,7 @@ impl L1Node {
                 .map_err(|e| format!("Failed to create data dir: {}", e))?;
             fs::write(&key_file, &data)
                 .map_err(|e| format!("Failed to write node keys: {}", e))?;
-            eprintln!("[node] Generated and saved new node keys (pub: {}...)", &keys.public_key_hex[..16.min(keys.public_key_hex.len())]);
+            eprintln!("[node] Generated and saved new node keys (pub: {}...)", crate::textutil::short(&keys.public_key_hex, 16));
             Ok(keys)
         }
     }
@@ -1367,7 +1367,7 @@ impl L1Node {
             let d = self.designated_proposer(next).unwrap_or(None);
             eprintln!("[consensus] proposer selection: activation height {:?}; next height {} (rule {}); designated proposer for {}: {}",
                 proposer_selection_activation_height(), next, if proposer_selection_active(next) { "ACTIVE" } else { "inactive" },
-                next, d.as_deref().map(|d| &d[..16.min(d.len())]).unwrap_or("none"));
+                next, d.as_deref().map(|d| crate::textutil::short(&d, 16)).unwrap_or("none"));
         }
         // R1: derived bridge payout store — idempotent reconstruction from accepted history on
         // every start, so a missed persistence (crash, disk error) never survives a restart.
@@ -1594,7 +1594,7 @@ impl L1Node {
                     if let Ok(Some(mut vstate)) = self.validator_store.get_validator(top_key) {
                         vstate.blocks_proposed += unmatched;
                         let _ = self.validator_store.set_validator(top_key, &vstate);
-                        eprintln!("[node] Assigned {} unmatched blocks to top validator {}...", unmatched, &top_key[..16.min(top_key.len())]);
+                        eprintln!("[node] Assigned {} unmatched blocks to top validator {}...", unmatched, crate::textutil::short(&top_key, 16));
                     }
                 }
             }
@@ -1665,7 +1665,7 @@ impl L1Node {
         for alloc in allocations {
             *balances.entry(canon_addr(&alloc.address)).or_insert(0) += xrge_f64_to_quanta(alloc.amount as f64);
             eprintln!("[genesis] Allocated {} XRGE → {} {}",
-                alloc.amount, &alloc.address[..16.min(alloc.address.len())],
+                alloc.amount, crate::textutil::short(&alloc.address, 16),
                 alloc.label.as_deref().unwrap_or(""));
         }
 
@@ -1684,7 +1684,7 @@ impl L1Node {
             };
             self.validator_store.set_validator(&val.pub_key, &state)?;
             eprintln!("[genesis] Validator staked: {} ({} XRGE)",
-                val.name.as_deref().unwrap_or(&val.pub_key[..8.min(val.pub_key.len())]),
+                val.name.as_deref().unwrap_or(crate::textutil::short(&val.pub_key, 8)),
                 val.stake);
         }
 
@@ -1728,7 +1728,9 @@ impl L1Node {
         // before either is stored and both are applied. From the state-root activation the
         // second copy fails the root check; below it nothing caught it. No rule changes: the
         // second copy now fails as "doesn't extend the tip".
-        let _import_guard = self.block_import_lock.lock().map_err(|_| "block import lock")?;
+        // A panic during an earlier import must not stop every later one: the lock guards no data
+        // (`()`), so a poisoned lock is simply taken over.
+        let _import_guard = self.block_import_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         // SHIELD_V2, R1-1: below activation this node must accept, apply and store exactly what
         // the previous release does. That release's `TxPayload` has no `shield_v2_*` fields, so
         // its deserialisation drops them on arrival; do the same before any rule reads the block.
@@ -1787,7 +1789,7 @@ impl L1Node {
                     return Err(format!(
                         "Block {} rejected: proposer {} not in validator set with active stake",
                         block.header.height,
-                        &block.header.proposer_pub_key[..16.min(block.header.proposer_pub_key.len())]
+                        crate::textutil::short(&block.header.proposer_pub_key, 16)
                     ));
                 }
             }
@@ -1821,7 +1823,7 @@ impl L1Node {
                         if crate::chain_binding::signature_valid_chain_bound(tx, chain_id, authority_keys) {
                             return false;
                         }
-                        eprintln!("[peer] Rejecting tx: no network-bound signature for {}", &tx.from_pub_key[..16.min(tx.from_pub_key.len())]);
+                        eprintln!("[peer] Rejecting tx: no network-bound signature for {}", crate::textutil::short(&tx.from_pub_key, 16));
                         return true;
                     }
                     // V2 transactions carry the original signed payload
@@ -1858,7 +1860,7 @@ impl L1Node {
                             return false; // valid: authority-cosigned withdrawal
                         }
                     }
-                    eprintln!("[peer] Rejecting tx: all signature verification methods failed for {}", &tx.from_pub_key[..16.min(tx.from_pub_key.len())]);
+                    eprintln!("[peer] Rejecting tx: all signature verification methods failed for {}", crate::textutil::short(&tx.from_pub_key, 16));
                     true
                 })
                 .count();
@@ -2929,7 +2931,7 @@ impl L1Node {
 
         let identity = quantum_vault_types::tx_identity(&tx);
         if let Some(h) = self.tx_included_at(&identity) {
-            return Err(format!("transaction {} already included in block {}", &identity[..16], h));
+            return Err(format!("transaction {} already included in block {}", crate::textutil::short(&identity, 16), h));
         }
 
         // Reject txs already mined in a recent block
@@ -3097,7 +3099,7 @@ impl L1Node {
         }
         
         // Generate token address from creator's public key and symbol
-        let token_address = format!("token:{}:{}", &from_public_key[..16], token_symbol.to_lowercase());
+        let token_address = format!("token:{}:{}", crate::textutil::short(&from_public_key, 16), token_symbol.to_lowercase());
         
         let mut tx = TxV1 {
             version: 1,
@@ -3630,7 +3632,7 @@ impl L1Node {
         let cert = cert.ok_or_else(|| format!("block {h} rejected: missing the commit certificate of its parent {}", h - 1))?;
         if cert.height != h - 1 || cert.block_hash != block.header.prev_hash {
             return Err(format!("block {h} rejected: commit certificate is for {} / {}, not the parent {} / {}",
-                cert.height, &cert.block_hash[..16.min(cert.block_hash.len())], h - 1, &block.header.prev_hash[..16.min(block.header.prev_hash.len())]));
+                cert.height, crate::textutil::short(&cert.block_hash, 16), h - 1, crate::textutil::short(&block.header.prev_hash, 16)));
         }
         if cert.precommit_votes.len() > quantum_vault_finality::MAX_PROOF_VOTES {
             return Err(format!("block {h} rejected: commit certificate has too many votes"));
@@ -4130,7 +4132,7 @@ impl L1Node {
                         // Not our slot (or no eligible validator): refuse to seal. Transactions stay
                         // queued for the designated proposer / a later slot.
                         eprintln!("[miner] not the designated proposer for height {} (designated: {}) — not sealing",
-                            next, other.map(|d| d[..16.min(d.len())].to_string()).unwrap_or_else(|| "none".into()));
+                            next, other.map(|d| crate::textutil::short(&d, 16).to_string()).unwrap_or_else(|| "none".into()));
                         return Ok(None);
                     }
                 }
@@ -4195,7 +4197,7 @@ impl L1Node {
             // Node-local AMM rule, stateless part (positional checks: see the AMM outcomes below)
             .filter(|(_, tx)| match amm_static_rule(tx) {
                 Ok(()) => true,
-                Err(e) => { eprintln!("[miner] dropping {} {}: {}", tx.tx_type, &compute_single_tx_hash(tx)[..16], e); false }
+                Err(e) => { eprintln!("[miner] dropping {} {}: {}", tx.tx_type, crate::textutil::short(&compute_single_tx_hash(tx), 16), e); false }
             })
             .collect();
         // SHIELD_V2: V2 transactions in order against the evolving pool state; failing ones are
@@ -4331,14 +4333,14 @@ impl L1Node {
                     if restore.is_ok() {
                         let ineffective = amm_ineffective.take();
                         let drop_ids: Vec<String> = if !ineffective.is_empty() {
-                            for (h, r) in &ineffective { eprintln!("[miner] height {}: leaving out tx {}: {}", height, &h[..16.min(h.len())], r); }
+                            for (h, r) in &ineffective { eprintln!("[miner] height {}: leaving out tx {}: {}", height, crate::textutil::short(&h, 16), r); }
                             let hs: HashSet<String> = ineffective.into_iter().map(|(h, _)| h).collect();
                             candidates.iter().filter(|(_, tx)| hs.contains(&compute_single_tx_hash(tx))).map(|(id, _)| id.clone()).collect()
                         } else if apply_failed.get() {
                             match self.producer_first_failing_tx(&prelim_block) {
                                 Ok(Some(i)) => {
                                     eprintln!("[miner] height {}: leaving out tx {} ({}): its application fails: {}", height,
-                                        &compute_single_tx_hash(&txs[i])[..16], txs[i].tx_type, e);
+                                        crate::textutil::short(&compute_single_tx_hash(&txs[i]), 16), txs[i].tx_type, e);
                                     vec![candidates[i].0.clone()]
                                 }
                                 _ => Vec::new(),
@@ -4464,11 +4466,11 @@ impl L1Node {
             let h = quantum_vault_types::tx_identity(tx);
             if let Some(prev) = self.tx_included_at(&h) {
                 return Err(format!("block {} rejected: tx #{} ({}) already included in block {} (replay)",
-                    block.header.height, i, &h[..16], prev));
+                    block.header.height, i, crate::textutil::short(&h, 16), prev));
             }
             if !in_block.insert(h.clone()) {
                 return Err(format!("block {} rejected: tx #{} ({}) duplicated within the block",
-                    block.header.height, i, &h[..16]));
+                    block.header.height, i, crate::textutil::short(&h, 16)));
             }
         }
         Ok(())
@@ -4539,7 +4541,7 @@ impl L1Node {
         match self.designated_proposer(h)? {
             Some(d) if d == block.header.proposer_pub_key => Ok(()),
             Some(d) => Err(format!("block {} rejected: proposer {} is not the designated proposer ({})",
-                h, &block.header.proposer_pub_key[..16.min(block.header.proposer_pub_key.len())], &d[..16.min(d.len())])),
+                h, crate::textutil::short(&block.header.proposer_pub_key, 16), crate::textutil::short(&d, 16))),
             None => Err(format!("block {} rejected: no eligible validator to propose", h)),
         }
     }
@@ -4565,7 +4567,7 @@ impl L1Node {
             if existing.as_ref() == bytes.as_slice() { return Ok(()); }
             let prev: Option<BlockV1> = serde_json::from_slice(&existing).ok();
             return Err(format!("EQUIVOCATION GUARD: refusing to seal a second, different block for height {} on parent {} (already proposed {}; candidate {})",
-                block.header.height, &block.header.prev_hash[..16], prev.map(|b| b.hash[..16].to_string()).unwrap_or_else(|| "?".into()), &block.hash[..16]));
+                block.header.height, crate::textutil::short(&block.header.prev_hash, 16), prev.map(|b| crate::textutil::short(&b.hash, 16).to_string()).unwrap_or_else(|| "?".into()), crate::textutil::short(&block.hash, 16)));
         }
         self.proposal_journal.insert(key, bytes).map_err(|e| e.to_string())?;
         self.proposal_journal.flush().map_err(|e| e.to_string())?;
@@ -4578,10 +4580,10 @@ impl L1Node {
         let tip = self.store.get_tip()?;
         if recorded.header.height == tip.height && recorded.hash == tip.hash { return Ok(recorded); } // already ours
         eprintln!("[miner] re-using journaled proposal for height {} ({}) instead of sealing a new block",
-            recorded.header.height, &recorded.hash[..16]);
+            recorded.header.height, crate::textutil::short(&recorded.hash, 16));
         self.import_block(recorded.clone()).map_err(|e| format!(
             "HIGH SEVERITY: journaled proposal for height {} ({}) cannot be re-imported ({}); refusing to seal a different block for the same slot — operator inspection required (proposal-journal-db)",
-            recorded.header.height, &recorded.hash[..16], e))?;
+            recorded.header.height, crate::textutil::short(&recorded.hash, 16), e))?;
         Ok(recorded)
     }
 
@@ -4589,7 +4591,7 @@ impl L1Node {
         let Ok(tip) = self.store.get_tip() else { return };
         match self.pending_proposal(tip.height + 1, &tip.hash) {
             Ok(Some(b)) => match self.replay_recorded_proposal(b) {
-                Ok(b) => eprintln!("[init] recovered journaled proposal {} at height {}", &b.hash[..16], b.header.height),
+                Ok(b) => eprintln!("[init] recovered journaled proposal {} at height {}", crate::textutil::short(&b.hash, 16), b.header.height),
                 Err(e) => eprintln!("[init] {}", e),
             },
             Ok(None) => {}
@@ -4644,7 +4646,7 @@ impl L1Node {
                 "Invalid nonce: must be > {}, got {} (account: {}...)",
                 current,
                 nonce,
-                &from_pub_key[..16.min(from_pub_key.len())]
+                crate::textutil::short(&from_pub_key, 16)
             ));
         }
         self.nonce_db
@@ -5577,7 +5579,7 @@ impl L1Node {
                             Ok(true) => {} // authorized creator
                             _ => {
                                 eprintln!("[node] Rejecting mint_tokens in block: {} is not creator of {}",
-                                    &tx.from_pub_key[..16.min(tx.from_pub_key.len())], sym_upper);
+                                    crate::textutil::short(&tx.from_pub_key, 16), sym_upper);
                                 continue; // skip this tx entirely
                             }
                         }
@@ -5790,7 +5792,7 @@ impl L1Node {
                         eprintln!("[node] Rejecting multisig_create: invalid signers/threshold");
                     } else {
                         let wallet_id = tx.payload.multisig_wallet_id.clone()
-                            .unwrap_or_else(|| format!("ms-{}", &quantum_vault_types::compute_single_tx_hash(tx)[..16]));
+                            .unwrap_or_else(|| format!("ms-{}", crate::textutil::short(&quantum_vault_types::compute_single_tx_hash(tx), 16)));
                         let wallet = MultisigWallet {
                             wallet_id: wallet_id.clone(),
                             creator: tx.from_pub_key.clone(),
@@ -5816,7 +5818,7 @@ impl L1Node {
                             eprintln!("[node] Rejecting multisig_submit: not a signer");
                         } else {
                             let proposal_id = tx.payload.multisig_proposal_id.clone()
-                                .unwrap_or_else(|| format!("mp-{}", &quantum_vault_types::compute_single_tx_hash(tx)[..16]));
+                                .unwrap_or_else(|| format!("mp-{}", crate::textutil::short(&quantum_vault_types::compute_single_tx_hash(tx), 16)));
                             let proposal = MultisigProposal {
                                 proposal_id: proposal_id.clone(),
                                 wallet_id,
@@ -5872,7 +5874,7 @@ impl L1Node {
                                             if *b >= xrge_f64_to_quanta(amount as f64) {
                                                 *b -= xrge_f64_to_quanta(amount as f64);
                                                 *balances.entry(canon_addr(to)).or_insert(0) += xrge_f64_to_quanta(amount as f64);
-                                                eprintln!("[node] Multisig transfer: {} XRGE from {} to {}", amount, wallet.creator, &to[..16]);
+                                                eprintln!("[node] Multisig transfer: {} XRGE from {} to {}", amount, wallet.creator, crate::textutil::short(&to, 16));
                                             }
                                         }
                                     }
@@ -5940,25 +5942,25 @@ impl L1Node {
                                                     // node alike; the deploy fee is still charged.
                                                     if game_ready {
                                                         if let Err(e) = rt.validate_contract_wasm(&wasm_bytes) {
-                                                            eprintln!("[node] contract_deploy {} not installed: {}", &contract_addr[..16.min(contract_addr.len())], e);
+                                                            eprintln!("[node] contract_deploy {} not installed: {}", crate::textutil::short(&contract_addr, 16), e);
                                                             continue;
                                                         }
                                                     }
                                                     match rt.install_contract(cs, contract_addr, deployer, &wasm_bytes, block.header.height) {
-                                                        Ok(()) => eprintln!("[node] Block import: installed contract {} from tx bytecode", &contract_addr[..16.min(contract_addr.len())]),
+                                                        Ok(()) => eprintln!("[node] Block import: installed contract {} from tx bytecode", crate::textutil::short(&contract_addr, 16)),
                                                         Err(e) => eprintln!("[node] Block import: contract install failed: {} (non-fatal pre-activation)", e),
                                                     }
                                                 }
                                                 Err(e) => eprintln!("[node] Block import: contract_deploy bad base64: {} (non-fatal)", e),
                                             }
                                         }
-                                        None => eprintln!("[node] Block import: contract_deploy {} — no bytecode in tx (legacy)", &contract_addr[..16.min(contract_addr.len())]),
+                                        None => eprintln!("[node] Block import: contract_deploy {} — no bytecode in tx (legacy)", crate::textutil::short(&contract_addr, 16)),
                                     }
                                 }
                                 Err(e) => eprintln!("[node] Block import: contract_deploy check error: {}", e),
                             }
                         }
-                        eprintln!("[node] Processed contract_deploy tx: deployer={}... addr={}", &deployer[..16.min(deployer.len())], &contract_addr[..16.min(contract_addr.len())]);
+                        eprintln!("[node] Processed contract_deploy tx: deployer={}... addr={}", crate::textutil::short(&deployer, 16), crate::textutil::short(&contract_addr, 16));
                     }
                     "contract_call" => {
                         // GAME_READY: the caller is whoever signed the tx. Before it, the legacy
@@ -6006,7 +6008,7 @@ impl L1Node {
                                 let have = if sym == "XRGE" { *balances.get(&payer).unwrap_or(&0) }
                                     else { *token_balances.get(&(payer.clone(), sym.clone())).unwrap_or(&0) };
                                 if have < *amt {
-                                    eprintln!("[node] contract_call {}: attached {} {} exceeds the caller's balance — not executed", &tx_hash_str[..16], amt, sym);
+                                    eprintln!("[node] contract_call {}: attached {} {} exceeds the caller's balance — not executed", crate::textutil::short(&tx_hash_str, 16), amt, sym);
                                     if let Ok(mut o) = self.contract_outcomes.lock() {
                                         o.insert(tx_hash_str.clone(), (false, 0, Some(format!("insufficient {} for the attached payment", sym))));
                                     }
@@ -6052,7 +6054,7 @@ impl L1Node {
                                         o.insert(tx_hash_str.clone(), (result.success, result.gas_used, result.error.clone()));
                                     }
                                     eprintln!("[node] contract_call {} method={} gas={} success={}",
-                                        &contract_addr[..16.min(contract_addr.len())], method, result.gas_used, result.success);
+                                        crate::textutil::short(&contract_addr, 16), method, result.gas_used, result.success);
 
                                     // P3-4: apply the contract's XRGE moves to the ledger,
                                     // gated on the custody activation height. A failed
@@ -6068,7 +6070,7 @@ impl L1Node {
                                         // From GAME_READY 2 the VM merges sub-call moves (multi-hop).
                                         if did_cross_call && !game_ready_2_active(block.header.height) {
                                             eprintln!("[node] contract_call {} used cross-calls; XRGE deltas NOT applied (single-hop v1)",
-                                                &contract_addr[..16.min(contract_addr.len())]);
+                                                crate::textutil::short(&contract_addr, 16));
                                         } else {
                                             // The call succeeded: the attached payment becomes final.
                                             if let Some((sym, amt)) = &attach {
@@ -6143,7 +6145,7 @@ impl L1Node {
                     if let Some(st) = self.validator_store.get_validator(k)? {
                         if st.stake > 0 {
                             *balances.entry(canon_addr(k)).or_insert(0) += st.stake * crate::units::QUANTA_PER_XRGE;
-                            eprintln!("[node] retired validator {} at height {}: {} XRGE stake returned to its balance", &k[..16], block.header.height, st.stake);
+                            eprintln!("[node] retired validator {} at height {}: {} XRGE stake returned to its balance", crate::textutil::short(&k, 16), block.header.height, st.stake);
                         }
                     }
                 }
@@ -6759,7 +6761,7 @@ impl L1Node {
         let plan = match planned {
             Ok(p) => p,
             Err(reason) => {
-                eprintln!("[node] {} {} has no effect: {}", tx.tx_type, &tx_hash[..16.min(tx_hash.len())], reason);
+                eprintln!("[node] {} {} has no effect: {}", tx.tx_type, crate::textutil::short(&tx_hash, 16), reason);
                 self.amm_note(&tx_hash, || format!("{}: {}", tx.tx_type, reason));
                 return Ok(0);
             }
@@ -7648,7 +7650,7 @@ impl L1Node {
             "create_staking_pool" => {
                 if let Some(token_symbol) = tx.payload.token_symbol.as_ref() {
                     let pool_id = tx.payload.staking_pool_id.clone()
-                        .unwrap_or_else(|| format!("{}:{}", token_symbol, &tx.from_pub_key[..16]));
+                        .unwrap_or_else(|| format!("{}:{}", token_symbol, crate::textutil::short(&tx.from_pub_key, 16)));
                     let reward_rate = tx.payload.staking_reward_rate.unwrap_or(500); // default 5%
                     let pool = StakingPool {
                         pool_id,
@@ -7714,7 +7716,7 @@ impl L1Node {
                     tx.payload.proposal_description.as_ref(),
                 ) {
                     let proposal_id = tx.payload.proposal_id.clone()
-                        .unwrap_or_else(|| format!("prop-{}-{}", block_height, &tx.from_pub_key[..8]));
+                        .unwrap_or_else(|| format!("prop-{}-{}", block_height, crate::textutil::short(&tx.from_pub_key, 8)));
                     let end_height = tx.payload.proposal_end_height.unwrap_or(block_height + 1000);
                     let proposal_type = tx.payload.proposal_type.clone().unwrap_or_else(|| "text".into());
                     let quorum = tx.payload.proposal_quorum.unwrap_or(1000);
@@ -7867,7 +7869,7 @@ impl L1Node {
                                                     if treasury_bal >= xrge_f64_to_quanta(amount as f64) {
                                                         *bals.entry(treasury_key).or_insert(0) -= xrge_f64_to_quanta(amount as f64);
                                                         *bals.entry(to.to_string()).or_insert(0) += xrge_f64_to_quanta(amount as f64);
-                                                        eprintln!("[node] Treasury spend: {} XRGE to {}", amount, &to[..16.min(to.len())]);
+                                                        eprintln!("[node] Treasury spend: {} XRGE to {}", amount, crate::textutil::short(&to, 16));
                                                     } else {
                                                         eprintln!("[node] Treasury spend failed: insufficient funds");
                                                     }
@@ -7906,7 +7908,7 @@ impl L1Node {
                     if let Err(e) = self.governance_store.set_delegation(&tx.from_pub_key, delegate_to) {
                         eprintln!("[node] Failed to set delegation: {}", e);
                     } else {
-                        eprintln!("[node] {} delegated voting power to {}", &tx.from_pub_key[..8], &delegate_to[..8.min(delegate_to.len())]);
+                        eprintln!("[node] {} delegated voting power to {}", crate::textutil::short(&tx.from_pub_key, 8), crate::textutil::short(&delegate_to, 8));
                     }
                 }
             }
@@ -7914,7 +7916,7 @@ impl L1Node {
                 if let Err(e) = self.governance_store.remove_delegation(&tx.from_pub_key) {
                     eprintln!("[node] Failed to remove delegation: {}", e);
                 } else {
-                    eprintln!("[node] {} removed voting delegation", &tx.from_pub_key[..8]);
+                    eprintln!("[node] {} removed voting delegation", crate::textutil::short(&tx.from_pub_key, 8));
                 }
             }
             "token_approve" => {
@@ -8746,7 +8748,7 @@ impl L1Node {
         for entry in &released {
             *balances.entry(canon_addr(&entry.delegator)).or_insert(0) += xrge_f64_to_quanta(entry.amount);
             eprintln!("[node] Unbonding released at height {}: {:.4} XRGE to {}",
-                current_height, entry.amount, &entry.delegator[..8.min(entry.delegator.len())]);
+                current_height, entry.amount, crate::textutil::short(&entry.delegator, 8));
         }
         Ok(released)
     }
@@ -8788,7 +8790,7 @@ impl L1Node {
                         state.jailed_until = block.header.height + JAIL_BLOCKS;
                         state.missed_blocks = 0; // Reset counter
                         eprintln!("[node] AUTO-SLASH: {} slashed {} (missed {} blocks, jailed until {})",
-                            &pubkey[..8.min(pubkey.len())], slash_amount,
+                            crate::textutil::short(&pubkey, 8), slash_amount,
                             MISSED_BLOCK_SLASH_THRESHOLD, state.jailed_until);
                     }
                     let _ = self.validator_store.set_validator(&pubkey, &state);
@@ -9081,7 +9083,7 @@ impl L1Node {
 
                 let is_creator = col.creator == tx.from_pub_key;
                 if !is_creator && !col.public_mint {
-                    eprintln!("[node] Rejecting nft_mint: {} is not the creator and public_mint is off for {}", &tx.from_pub_key[..16.min(tx.from_pub_key.len())], col_id);
+                    eprintln!("[node] Rejecting nft_mint: {} is not the creator and public_mint is off for {}", crate::textutil::short(&tx.from_pub_key, 16), col_id);
                     return Ok(());
                 }
                 if col.frozen {
@@ -9176,7 +9178,7 @@ impl L1Node {
                 };
 
                 if col.creator != tx.from_pub_key {
-                    eprintln!("[node] Rejecting nft_batch_mint: {} is not the creator of collection {}", &tx.from_pub_key[..16], col_id);
+                    eprintln!("[node] Rejecting nft_batch_mint: {} is not the creator of collection {}", crate::textutil::short(&tx.from_pub_key, 16), col_id);
                     return Ok(());
                 }
                 if col.frozen {
@@ -18949,5 +18951,62 @@ mod concurrent_import_tests {
         assert!(results.iter().filter_map(|r| r.as_ref().err()).all(|e| e.contains("doesn't extend")), "{results:?}");
         assert_eq!(b.tip_height().unwrap(), 1);
         assert_eq!(b.get_balance_quanta(&user.public_key_hex).unwrap(), expected, "the transfer was debited once");
+    }
+}
+
+/// A block or transaction is attacker-chosen text. Truncating one of its strings for a log line
+/// must never panic, and a panic during one import must not stop every later import.
+#[cfg(test)]
+mod import_untrusted_text_tests {
+    use super::*;
+    use super::bridge_r1_daemon_tests::{fund_xrge, node_with_store, sealed_block, signed};
+    use quantum_vault_crypto::pqc_keygen;
+
+    fn transfer(from: &str, nonce: u64) -> TxV1 {
+        TxV1 { version: 1, tx_type: "transfer".into(), from_pub_key: from.to_string(), nonce,
+            payload: TxPayload { to_pub_key_hex: Some("aa".repeat(32)), amount: Some(1), ..Default::default() },
+            fee: 0.1, sig: String::new(), signed_payload: None }
+    }
+
+    #[test]
+    fn a_sender_key_with_a_multibyte_character_at_byte_16_is_refused_without_a_panic() {
+        TEST_FORK_HEIGHT_OVERRIDE.with(|c| c.set(Some(0)));
+        let (_d, node, _) = node_with_store();
+        let proposer = pqc_keygen();
+        // 15 ASCII bytes then a two-byte character: `&key[..16]` would panic on this.
+        let key = "aaaaaaaaaaaaaaa\u{e9}";
+        assert!(!key.is_char_boundary(16));
+        let mut tx = transfer(key, 1);
+        tx.sig = "00".into();
+        let t = node.tip_height().unwrap() + 1;
+        let block = sealed_block(&node, &proposer.public_key_hex, &proposer.secret_key_hex, vec![tx], None, t);
+        let err = node.import_block(block).expect_err("a block with an unverifiable sender is refused");
+        assert!(err.contains("invalid tx signatures"), "{err}");
+        assert_eq!(node.tip_height().unwrap() + 1, t, "nothing was imported");
+    }
+
+    #[test]
+    fn a_panic_while_importing_does_not_block_later_imports() {
+        TEST_FORK_HEIGHT_OVERRIDE.with(|c| c.set(Some(0)));
+        let (_d, node, _) = node_with_store();
+        let (user, proposer) = (pqc_keygen(), pqc_keygen());
+        fund_xrge(&node, &user.public_key_hex, 1_000.0);
+        // Poison the import lock the way a panic inside `import_block` would.
+        let lock = node.block_import_lock.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = lock.lock().unwrap();
+            panic!("simulated panic during an import");
+        }).join();
+        assert!(node.block_import_lock.is_poisoned());
+        let t = node.tip_height().unwrap() + 1;
+        let tx = signed(transfer(&user.public_key_hex, 1), &user.secret_key_hex);
+        let probe = sealed_block(&node, &proposer.public_key_hex, &proposer.secret_key_hex, vec![tx.clone()], None, t);
+        let snap = node.capture_pre_apply_snapshot(&probe).unwrap();
+        let _ = node.apply_balance_block(&probe).unwrap();
+        let root = node.compute_state_root_for_height(t).unwrap();
+        node.restore_pre_apply_snapshot(snap).unwrap();
+        let block = sealed_block(&node, &proposer.public_key_hex, &proposer.secret_key_hex, vec![tx], Some(root), t);
+        node.import_block(block).expect("the next block still imports");
+        assert_eq!(node.tip_height().unwrap(), t);
     }
 }
