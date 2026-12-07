@@ -24,6 +24,7 @@
 - [Signed releases](running-a-node/releases.md)
 - [Automatic updates](running-a-node/auto-update.md)
 - [Network upgrade schedule (mainnet / testnet)](running-a-node/upgrade-schedule.md)
+- [Release 1.6.20 (2026-12): one spelling per block signature](running-a-node/release-1.6.20.md)
 - [Release 1.6.19 (2026-12): block-import robustness](running-a-node/release-1.6.19.md)
 - [Release 1.6.18 (2026-12): locked-edition NFT collections on mainnet](running-a-node/release-1.6.18.md)
 - [Release 1.6.17 (2026-12): locked-edition NFT collections on testnet](running-a-node/release-1.6.17.md)

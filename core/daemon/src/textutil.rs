@@ -17,9 +17,19 @@ pub fn short(s: &str, n: usize) -> &str {
     &s[..end]
 }
 
+/// Is `s` non-empty lowercase hexadecimal (`0-9`, `a-f`)?
+///
+/// Hex decoding accepts both letter cases, so one byte string has many spellings. Wherever a
+/// hash covers the spelling (the block hash covers the proposer signature as written), only the
+/// one spelling every node produces may be accepted, or the same block could exist under several
+/// hashes.
+pub fn is_lower_hex(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::short;
+    use super::{is_lower_hex, short};
 
     #[test]
     fn ascii_matches_a_byte_slice() {
@@ -47,5 +57,13 @@ mod tests {
         assert_eq!(short(t, 16), "\u{1F600}\u{1F600}\u{1F600}\u{1F600}");
         assert_eq!(short(t, 3), "");
         assert_eq!(short(t, 0), "");
+    }
+
+    #[test]
+    fn lowercase_hex_is_the_only_accepted_spelling() {
+        assert!(is_lower_hex("00ff9a"));
+        for bad in ["", "00FF", "0x00", "00 ff", "zz", "00f\u{e9}"] {
+            assert!(!is_lower_hex(bad), "{bad:?}");
+        }
     }
 }

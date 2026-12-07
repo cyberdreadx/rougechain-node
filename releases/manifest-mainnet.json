@@ -2,18 +2,18 @@
   "schema": 1,
   "network": "mainnet",
   "chain_id": "rougechain-mainnet-1",
-  "version": "1.6.19",
+  "version": "1.6.20",
   "released": "2026-12-07",
-  "source_commit": "4771214",
+  "source_commit": "de209c8",
   "public_commit": null,
   "binary": {
-    "name": "quantum-vault-daemon-textsafe-4771214",
-    "url": "https://api.rougechain.io/releases/quantum-vault-daemon-textsafe-4771214",
+    "name": "quantum-vault-daemon-canonsig-de209c8",
+    "url": "https://api.rougechain.io/releases/quantum-vault-daemon-canonsig-de209c8",
     "mirrors": [
-      "https://github.com/cyberdreadx/rougechain-node/releases/download/v1.6.19/quantum-vault-daemon-textsafe-4771214"
+      "https://github.com/cyberdreadx/rougechain-node/releases/download/v1.6.20/quantum-vault-daemon-canonsig-de209c8"
     ],
-    "sha256": "a73bbe9ecd677f179caac4fc018fe76cc18212595791446803667cc189747aba",
-    "size": 29981888
+    "sha256": "dd14ca9024562b73ba26d8cb17eb46021e01febe1a3225b7b8c1001e8ffe4d5a",
+    "size": 29985696
   },
   "cli": {
     "name": "rougechain-290d4a2",
@@ -99,6 +99,6 @@
       "height": 330
     }
   ],
-  "notes_url": "https://docs.rougechain.io/running-a-node/release-1.6.19.html",
+  "notes_url": "https://docs.rougechain.io/running-a-node/release-1.6.20.html",
   "min_installer_version": "2.0.0"
 }

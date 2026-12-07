@@ -1762,6 +1762,14 @@ impl L1Node {
         
         // Verify proposer signature and block hash integrity
         {
+            // The block hash covers the signature AS WRITTEN, and hex decoding accepts both letter
+            // cases. Without this, anyone relaying a block could respell its signature, recompute
+            // the hash, and hand a node a block that verifies under a hash no other node has: that
+            // node would then refuse the real next block. Every node writes lowercase (every
+            // block on mainnet and testnet does), so only that spelling is a block.
+            if !crate::textutil::is_lower_hex(&block.proposer_sig) {
+                return Err("Proposer signature is not canonical lowercase hex".to_string());
+            }
             let header_bytes = encode_header_v1(&block.header);
             match pqc_verify(&block.header.proposer_pub_key, &header_bytes, &block.proposer_sig) {
                 Ok(true) => {}
@@ -19008,5 +19016,38 @@ mod import_untrusted_text_tests {
         let block = sealed_block(&node, &proposer.public_key_hex, &proposer.secret_key_hex, vec![tx], Some(root), t);
         node.import_block(block).expect("the next block still imports");
         assert_eq!(node.tip_height().unwrap(), t);
+    }
+
+    /// The same signature bytes spelled with another letter case verify, and the block hash
+    /// recomputed over that spelling is self-consistent. Such a block must be refused, or a node
+    /// could be given the right block under the wrong hash.
+    #[test]
+    fn a_block_whose_signature_is_respelled_in_upper_case_is_refused() {
+        TEST_FORK_HEIGHT_OVERRIDE.with(|c| c.set(Some(0)));
+        let (_d, node, _) = node_with_store();
+        let (user, proposer) = (pqc_keygen(), pqc_keygen());
+        fund_xrge(&node, &user.public_key_hex, 1_000.0);
+        let t = node.tip_height().unwrap() + 1;
+        let tx = signed(transfer(&user.public_key_hex, 1), &user.secret_key_hex);
+        let probe = sealed_block(&node, &proposer.public_key_hex, &proposer.secret_key_hex, vec![tx.clone()], None, t);
+        let snap = node.capture_pre_apply_snapshot(&probe).unwrap();
+        let _ = node.apply_balance_block(&probe).unwrap();
+        let root = node.compute_state_root_for_height(t).unwrap();
+        node.restore_pre_apply_snapshot(snap).unwrap();
+        let genuine = sealed_block(&node, &proposer.public_key_hex, &proposer.secret_key_hex, vec![tx], Some(root), t);
+
+        let mut respelled = genuine.clone();
+        respelled.proposer_sig = genuine.proposer_sig.to_uppercase();
+        assert_ne!(respelled.proposer_sig, genuine.proposer_sig, "the signature contains letters");
+        respelled.hash = compute_block_hash(&encode_header_v1(&respelled.header), &respelled.proposer_sig);
+        assert_ne!(respelled.hash, genuine.hash, "same block, another hash");
+        // it would pass both checks that used to guard this
+        assert_eq!(pqc_verify(&respelled.header.proposer_pub_key, &encode_header_v1(&respelled.header), &respelled.proposer_sig), Ok(true));
+        let err = node.import_block(respelled).expect_err("refused");
+        assert!(err.contains("not canonical lowercase hex"), "{err}");
+        assert_eq!(node.tip_height().unwrap() + 1, t, "nothing was imported");
+        // the genuine block is unaffected
+        node.import_block(genuine.clone()).expect("the genuine block imports");
+        assert_eq!(node.store.get_tip().unwrap().hash, genuine.hash);
     }
 }
