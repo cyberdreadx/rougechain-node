@@ -4,6 +4,14 @@ All notable changes to RougeChain.
 
 ---
 
+## MCP server 1.5.0: locked editions and an agent skill file — 2026-12-07
+
+- `nft_create_collection` takes `lockedArt` and `artAttributes`; the server now uses
+  `@rougechain/sdk` 1.17.
+- New agent guide `SKILL.md`: in the npm package, as the `rougechain://skill` resource, and at
+  <https://rougechain.io/skill.md>. `https://rougechain.io/llms.txt` lists it.
+- See [MCP Server](advanced/mcp-server.md).
+
 ## Node release 1.6.14: one block import at a time — 2026-11-17
 
 - Fixes a race in which the same block, arriving by broadcast and by sync at the same moment,

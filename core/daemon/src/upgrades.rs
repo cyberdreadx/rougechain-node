@@ -61,8 +61,8 @@ pub struct UpgradeSchedule {
     /// validated, a pair can have one pool. **Not scheduled on any network.**
     pub amm_integrity: Option<u64>,
     /// LOCKED_EDITION (locked-edition NFT collections, `node::LOCKED_EDITION_ACTIVATION_HEIGHT`).
-    /// Testnet 1700 (release 1.6.17); not scheduled on mainnet. Every validator must run a release
-    /// that has it before the height: it adds transaction fields and a state-root section.
+    /// Testnet 1700 (release 1.6.17); mainnet 330 (release 1.6.18). Every validator must run a
+    /// release that has it before the height: it adds transaction fields and a state-root section.
     pub locked_edition: Option<u64>,
     /// Whether this network has a faucet (a mint signed by a genesis validator key). Judged in
     /// consensus from MONETARY_INTEGRITY; mainnet has none.
@@ -185,7 +185,7 @@ mod tests {
             chain_id_binding: None,
             contract_chain_id: None,
             amm_integrity: Some(260),
-            locked_edition: None,
+            locked_edition: Some(330),
             faucet_mint: false,
             validator_retirement: None,
         });
@@ -248,18 +248,17 @@ mod tests {
         }
     }
 
-    /// LOCKED_EDITION stays `None` on mainnet (and on unknown chains) until the owner schedules
-    /// it; testnet activates at 1700.
+    /// LOCKED_EDITION: mainnet 330 (and every chain that uses the mainnet schedule), testnet 1700.
     #[test]
-    fn locked_edition_is_scheduled_on_testnet_only() {
-        assert_eq!(crate::node::LOCKED_EDITION_ACTIVATION_HEIGHT, None);
-        assert_eq!(MAINNET.locked_edition, None);
+    fn locked_edition_heights_are_pinned() {
+        assert_eq!(crate::node::LOCKED_EDITION_ACTIVATION_HEIGHT, Some(330));
+        assert_eq!(MAINNET.locked_edition, Some(330));
         assert_eq!(TESTNET.locked_edition, Some(1700));
         assert_eq!(schedule_for(TESTNET_CHAIN_ID).locked_edition, Some(1700));
         for id in [MAINNET_CHAIN_ID, "test", ""] {
-            assert_eq!(schedule_for(id).locked_edition, None, "{id}");
+            assert_eq!(schedule_for(id).locked_edition, Some(330), "{id}");
         }
-        assert!(!crate::node::locked_edition_active(0) && !crate::node::locked_edition_active(u64::MAX));
+        assert!(!crate::node::locked_edition_active(330 - 1) && crate::node::locked_edition_active(330));
     }
 
     #[test]

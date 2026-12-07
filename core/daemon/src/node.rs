@@ -439,8 +439,9 @@ pub fn contract_chain_id_active(height: u64) -> bool {
 /// drop them when they read a block, so this node drops them at import too
 /// (`strip_locked_edition_fields_before_activation`) and refuses them only locally
 /// (`locked_edition_local_rule`: mempool, producer, API). No collection is locked.
-/// `None` = not scheduled (the per-network height lives in `upgrades.rs`).
-pub const LOCKED_EDITION_ACTIVATION_HEIGHT: Option<u64> = None;
+/// Mainnet 330 (owner decision 2026-12-07, release 1.6.18); the per-network height lives in
+/// `upgrades.rs` (testnet 1700).
+pub const LOCKED_EDITION_ACTIVATION_HEIGHT: Option<u64> = Some(330);
 #[cfg(test)]
 thread_local! {
     static TEST_LOCKED_EDITION_OVERRIDE: std::cell::Cell<Option<Option<u64>>> = const { std::cell::Cell::new(None) };

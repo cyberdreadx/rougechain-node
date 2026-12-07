@@ -20,6 +20,7 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { RougeChain, Wallet } from "@rougechain/sdk";
 import type { WalletKeys } from "@rougechain/sdk";
@@ -160,7 +161,7 @@ function fail(message: string) {
 
 const server = new McpServer({
   name: "rougechain",
-  version: "1.4.1",
+  version: "1.5.0",
 });
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -815,23 +816,34 @@ if (signer) {
 
   server.tool(
     "nft_create_collection",
-    "Create a new NFT collection (configured wallet becomes the owner/creator).",
+    "Create a new NFT collection (configured wallet becomes the owner/creator; 50 XRGE fee). " +
+      "Set lockedArt for a locked edition: every mint is a copy of the collection image, any wallet may mint " +
+      "until maxSupply, and what a minter sends as name, metadata or attributes is ignored. A locked edition " +
+      "needs image as an inline data:image/… URI of at most 32768 bytes (the whole URI string, so about 24 KB " +
+      "of image file) and maxSupply >= 1. It works only where the LOCKED_EDITION upgrade is active " +
+      "(get_chain_stats → upgrade_schedule.locked_edition is set and <= the current height); elsewhere the node refuses it. " +
+      "A collection id (creator:SYMBOL) cannot be created twice.",
     {
       symbol: z.string().describe("Collection symbol"),
       name: z.string().describe("Collection name"),
-      maxSupply: z.number().optional().describe("Max mintable supply"),
+      maxSupply: z.number().optional().describe("Max mintable supply (required for a locked edition)"),
       royaltyBps: z.number().optional().describe("Creator royalty in basis points (100 = 1%)"),
-      image: z.string().optional().describe("Cover image URL or data URI"),
+      image: z.string().optional().describe("Cover image URL or data URI; for a locked edition, an inline data:image/… URI of at most 32768 bytes"),
       description: z.string().optional(),
       publicMint: z.boolean().optional().describe("Allow anyone to mint"),
-      mintPrice: z.number().optional().describe("Price per mint if publicMint"),
+      mintPrice: z.number().optional().describe("XRGE each minter pays the creator (public mint or locked edition)"),
+      lockedArt: z.boolean().optional().describe("Create a locked edition (LOCKED_EDITION upgrade only)"),
+      artAttributes: z.record(z.string(), z.unknown()).optional()
+        .describe("Attributes every copy of a locked edition carries; at most 4096 bytes of JSON; requires lockedArt"),
     },
     async (a) => tx(() => rc.nft.createCollection(w, a)),
   );
 
   server.tool(
     "nft_mint",
-    "Mint a single NFT into a collection.",
+    "Mint a single NFT into a collection (5 XRGE fee, plus the collection's mint price if it has one). " +
+      "In a locked edition (collection.locked_art) the token is a copy of the collection's art named " +
+      "\"<collection name> #<token id>\"; the name, metadataUri and attributes sent here are ignored.",
     {
       collectionId: z.string().describe("Collection ID"),
       name: z.string().describe("NFT name"),
@@ -974,7 +986,7 @@ if (signer) {
 
   server.tool(
     "bridge_withdraw",
-    "Withdraw a bridged asset from RougeChain to an EVM address (e.g. Base Sepolia).",
+    "Withdraw a bridged asset from RougeChain to an EVM address (Base on mainnet, Base Sepolia on testnet).",
     {
       amount: z.number().positive().describe("Amount to withdraw"),
       evmAddress: z.string().describe("Destination EVM address (0x…)"),
@@ -1108,23 +1120,40 @@ API Base: ${API}
 
 Features:
 - Custom tokens with mint authority
-- NFT collections with royalties
+- NFT collections with royalties, and locked editions (fixed on-chain art; any wallet mints a copy)
 - AMM DEX with multi-hop routing
 - End-to-end encrypted messaging (ML-KEM-768 + AES-GCM)
 - Encrypted mail with @rouge.quant / @qwalla.mail addresses (CEK multi-recipient encryption)
 - Social layer: posts, timeline, threaded replies, reposts, likes, follows, comments, tips
 - Real-time notifications: unread badges, native browser notifications, push notifications
-- EVM bridge (Base Sepolia)
+- Bridges to Base (XRGE, ETH, USDC) and Bitcoin
 - Name service (mail + wallet name registry)
-- Governance proposals
 - WASM smart contracts with fuel-metered execution
 - WebSocket real-time event streaming
 
+Which upgrades are active: get_chain_stats → upgrade_schedule (name → activation height).
+How to use this server step by step: read the rougechain://skill resource.
+
 SDK: @rougechain/sdk (npm)
-Docs: ${BASE_URL}/docs`,
+Docs: https://docs.rougechain.io`,
       },
     ],
   })
+);
+
+// The agent guide shipped with the package (SKILL.md), so a client can load it without the web.
+server.resource(
+  "agent-skill",
+  "rougechain://skill",
+  async (uri) => {
+    let text: string;
+    try {
+      text = readFileSync(new URL("../SKILL.md", import.meta.url), "utf8");
+    } catch {
+      text = "SKILL.md is missing from this install. Read https://rougechain.io/skill.md instead.";
+    }
+    return { contents: [{ uri: uri.href, mimeType: "text/markdown", text }] };
+  }
 );
 
 // ══════════════════════════════════════════════════════════════════════════════

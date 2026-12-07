@@ -24,6 +24,7 @@
 - [Signed releases](running-a-node/releases.md)
 - [Automatic updates](running-a-node/auto-update.md)
 - [Network upgrade schedule (mainnet / testnet)](running-a-node/upgrade-schedule.md)
+- [Release 1.6.18 (2026-12): locked-edition NFT collections on mainnet](running-a-node/release-1.6.18.md)
 - [Release 1.6.17 (2026-12): locked-edition NFT collections on testnet](running-a-node/release-1.6.17.md)
 - [Release 1.6.16 (2026-12): nodes far behind catch up](running-a-node/release-1.6.16.md)
 - [Release 1.6.15 (2026-12): testnet nodes follow bridge withdrawals](running-a-node/release-1.6.15.md)

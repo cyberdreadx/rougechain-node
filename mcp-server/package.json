@@ -1,6 +1,6 @@
 {
   "name": "@rougechain/mcp-server",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "MCP server for RougeChain — AI agents read AND transact on a post-quantum blockchain",
   "type": "module",
   "main": "dist/index.js",
@@ -9,7 +9,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "SKILL.md"
   ],
   "scripts": {
     "build": "tsc",
@@ -21,7 +22,7 @@
   "keywords": ["mcp", "rougechain", "blockchain", "post-quantum", "ai-agent"],
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@rougechain/sdk": "^1.15.0",
+    "@rougechain/sdk": "^1.17.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

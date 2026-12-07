@@ -13,7 +13,7 @@
  * package that doesn't boot can't ship. (See the sdk v1.3.1 regression.)
  */
 import { execSync, spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync, readdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, readdirSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -44,6 +44,15 @@ try {
 
   const pkgName = JSON.parse(run("npm pkg get name", { cwd: pkgDir }));
   const entry = join(tmp, "node_modules", pkgName, "dist", "index.js");
+
+  // The agent guide must ship in the package (the server serves it as rougechain://skill), and
+  // the copy the website publishes at /skill.md must be the same text.
+  const skill = join(tmp, "node_modules", pkgName, "SKILL.md");
+  if (!existsSync(skill)) throw new Error("SKILL.md is missing from the packed package");
+  const siteCopy = join(pkgDir, "..", "apps", "site-next", "public", "skill.md");
+  if (existsSync(siteCopy) && readFileSync(siteCopy, "utf8") !== readFileSync(skill, "utf8")) {
+    throw new Error("apps/site-next/public/skill.md differs from mcp-server/SKILL.md; copy SKILL.md over it");
+  }
 
   console.log("[verify-pack] launching the installed server…");
   await new Promise((resolve, reject) => {

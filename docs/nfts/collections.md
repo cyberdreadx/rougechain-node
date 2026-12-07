@@ -18,8 +18,8 @@ The collection ID is generated from `creator_pubkey:SYMBOL`.
 
 ## Locked editions
 
-> **Not active yet.** Locked editions arrive with the LOCKED_EDITION upgrade, which has no
-> activation height on any network. See the [upgrade schedule](../running-a-node/upgrade-schedule.md#locked-edition).
+> Locked editions arrive with the LOCKED_EDITION upgrade: active on testnet since block 1700, and
+> on mainnet from block 330. See the [upgrade schedule](../running-a-node/upgrade-schedule.md#locked-edition).
 
 In an ordinary collection with public minting, the minter chooses the art of the token they mint.
 A **locked edition** fixes the art instead: every token is a copy of the collection's own image.

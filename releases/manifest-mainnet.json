@@ -2,18 +2,18 @@
   "schema": 1,
   "network": "mainnet",
   "chain_id": "rougechain-mainnet-1",
-  "version": "1.6.17",
-  "released": "2026-12-06",
-  "source_commit": "9bd6427",
+  "version": "1.6.18",
+  "released": "2026-12-07",
+  "source_commit": "d7175a4",
   "public_commit": null,
   "binary": {
-    "name": "quantum-vault-daemon-lockededition-9bd6427",
-    "url": "https://api.rougechain.io/releases/quantum-vault-daemon-lockededition-9bd6427",
+    "name": "quantum-vault-daemon-lockededition-d7175a4",
+    "url": "https://api.rougechain.io/releases/quantum-vault-daemon-lockededition-d7175a4",
     "mirrors": [
-      "https://github.com/cyberdreadx/rougechain-node/releases/download/v1.6.17/quantum-vault-daemon-lockededition-9bd6427"
+      "https://github.com/cyberdreadx/rougechain-node/releases/download/v1.6.18/quantum-vault-daemon-lockededition-d7175a4"
     ],
-    "sha256": "7174755ebae51a088497e99ef40d76e1a6fe125a14363a61dc7d8529ce8c1c5b",
-    "size": 29981872
+    "sha256": "06f8ec48673155bfb1ddbbd9746d26ef0394d9443b1d715621b977c113ea339e",
+    "size": 29982360
   },
   "cli": {
     "name": "rougechain-290d4a2",
@@ -43,8 +43,8 @@
     "sha256": "aec428220a10040e6ab73a78acccf47ddf9eb450d0e5e367ab119c1080b8b83f",
     "size": 106873
   },
-  "mandatory": false,
-  "upgrade_before_height": null,
+  "mandatory": true,
+  "upgrade_before_height": 330,
   "activations": [
     {
       "name": "canonical_ledger_fork",
@@ -93,8 +93,12 @@
     {
       "name": "amm_integrity",
       "height": 260
+    },
+    {
+      "name": "locked_edition",
+      "height": 330
     }
   ],
-  "notes_url": "https://docs.rougechain.io/running-a-node/release-1.6.17.html",
+  "notes_url": "https://docs.rougechain.io/running-a-node/release-1.6.18.html",
   "min_installer_version": "2.0.0"
 }

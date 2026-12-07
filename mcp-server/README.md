@@ -6,6 +6,10 @@ The **first MCP-native blockchain integration** — lets AI agents (Claude, Chat
 
 Every write is signed locally with **ML-DSA-65 (FIPS 204)** via [`@rougechain/sdk`](https://www.npmjs.com/package/@rougechain/sdk) — private keys never leave the server process.
 
+**Agents:** [`SKILL.md`](./SKILL.md) is a step-by-step guide to using this server (connecting,
+read and write mode, fees, common tasks). It ships in the package, is served by the server as the
+`rougechain://skill` resource, and is published at <https://rougechain.io/skill.md>.
+
 ## Two modes
 
 | Mode | How | What the agent can do |
@@ -198,6 +202,18 @@ endpoints are retired, so the old `deploy_contract` / `call_contract` tools were
 ## Resources
 
 - `rougechain://info` — Static context about RougeChain's tech stack, features, and API
+- `rougechain://skill` — The agent guide (`SKILL.md`)
+
+## Locked editions (1.5.0)
+
+`nft_create_collection` takes `lockedArt` and `artAttributes`. A locked edition fixes the art
+on-chain: any wallet can mint until `maxSupply`, and every token is a copy of the collection image.
+
+- `image` must be an inline `data:image/…` URI of at most 32768 bytes (the whole URI string, about
+  24 KB of image file). Links are refused.
+- `maxSupply` is required. `mintPrice` and `artAttributes` (at most 4096 bytes of JSON) are optional.
+- Needs the LOCKED_EDITION upgrade: `get_chain_stats` → `upgrade_schedule.locked_edition`. Testnet
+  has it since block 1700; mainnet from block 330.
 
 ## Architecture
 

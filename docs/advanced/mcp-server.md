@@ -6,6 +6,15 @@ RougeChain is the **first blockchain with native MCP (Model Context Protocol) in
 
 The [Model Context Protocol](https://modelcontextprotocol.io/) is an open standard for AI agents to interact with external services. RougeChain's MCP server exposes **63 blockchain tools** — read the chain **and**, with a wallet configured, sign and submit real transactions. Every write is signed locally with ML-DSA-65 via [`@rougechain/sdk`](sdk.md); private keys never leave the server process.
 
+## Agent skill file
+
+Agents can read a step-by-step guide to this server: how to connect, read and write mode, fees and
+the common tasks.
+
+- <https://rougechain.io/skill.md>, and <https://rougechain.io/llms.txt> as the index
+- the `rougechain://skill` resource of the server itself (from 1.5.0)
+- `SKILL.md` inside the npm package
+
 ## Two modes
 
 | Mode | How | What the agent can do |
@@ -100,6 +109,13 @@ Add a wallet to unlock the signing tools:
 | **Bridge** | `bridge_withdraw` |
 | **Contracts** | `publish_contract`, `execute_contract` |
 
+### Locked editions (1.5.0)
+
+`nft_create_collection` takes `lockedArt: true` to create a [locked edition](../nfts/collections.md#locked-editions),
+plus the optional `artAttributes`. The image must be an inline `data:image/…` URI of at most
+32768 bytes (the whole URI string, about 24 KB of image file), and `maxSupply` is required. The
+node accepts it only where LOCKED_EDITION is active (`get_chain_stats` → `upgrade_schedule.locked_edition`).
+
 ## Architecture
 
 ```
@@ -116,4 +132,4 @@ All operations maintain post-quantum security guarantees.
 
 ## Resources
 
-The MCP server also exposes a `rougechain://info` resource with static context about RougeChain's technology stack, features, and API endpoints.
+The MCP server exposes a `rougechain://info` resource with static context about RougeChain's technology stack, features, and API endpoints, and a `rougechain://skill` resource with the agent guide.

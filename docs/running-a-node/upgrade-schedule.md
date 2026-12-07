@@ -21,7 +21,7 @@ reports it in `GET /api/stats` as `upgrade_schedule`. Source: `core/daemon/src/u
 | Contracts read the chain id (CONTRACT_CHAIN_ID) | not scheduled | not scheduled |
 | Pool transactions apply all-or-nothing (AMM_INTEGRITY) | 260 | 1440 |
 | Shielded pool V2 (SHIELD_V2) | not scheduled | **1480** (release 1.6.11) |
-| Locked-edition NFT collections (LOCKED_EDITION) | not scheduled | **1700** (release 1.6.17) |
+| Locked-edition NFT collections (LOCKED_EDITION) | **330** (release 1.6.18) | **1700** (release 1.6.17) |
 
 **Every height in this table has been reached** on both networks, except the `not scheduled` rows
 and SHIELD_V2 on testnet (mainnet passed 260 on 2026-10-10; testnet passed 1440 on 2026-10-09).
@@ -150,12 +150,12 @@ their own V1 transactions in the network-bound encoding at `H` automatically.
 
 <a id="locked-edition"></a>
 
-## Upgrade notice: LOCKED_EDITION (testnet 1700; mainnet not scheduled)
+## Upgrade notice: LOCKED_EDITION (mainnet 330; testnet 1700)
 
 **What it is.** A hard fork that adds locked-edition NFT collections: a collection whose every
 token is a copy of the collection's own on-chain image. It activates on **testnet at height 1700**
-(release 1.6.17) and is **not scheduled on mainnet** (`upgrade_schedule.locked_edition` is `null`
-there). Every testnet node must run release 1.6.17 or later before block 1700. Every
+(release 1.6.17) and on **mainnet at height 330** (release 1.6.18). Every mainnet node must run
+release 1.6.18 or later before mainnet block 330. Every
 validator must run a release that contains it **before** the activation height, because it adds
 transaction fields and a state-root section that earlier releases do not know. Source:
 `locked_edition_tx_rule` and `apply_nft_tx_inner` in `core/daemon/src/node.rs`.

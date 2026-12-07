@@ -1,0 +1,28 @@
+# RougeChain
+
+> RougeChain is a layer-1 blockchain with post-quantum signatures and encryption at the protocol level (ML-DSA-65, ML-KEM-768). Native coin: XRGE. Addresses start with `rouge1`. It has custom tokens, NFTs, a DEX, WASM smart contracts, and an MCP server so AI agents can read the chain and sign transactions.
+
+Agents: start with the skill file. It explains how to connect, how read mode and write mode differ, fees, and the common tasks.
+
+## For agents
+
+- [Agent skill file](https://rougechain.io/skill.md): how to use RougeChain through the MCP server
+- [MCP server on npm](https://www.npmjs.com/package/@rougechain/mcp-server): `npx -y @rougechain/mcp-server`
+- [MCP server reference](https://docs.rougechain.io/advanced/mcp-server.html): every tool
+- [SDK on npm](https://www.npmjs.com/package/@rougechain/sdk): TypeScript client with the same operations
+
+## Networks
+
+- Mainnet API: https://api.rougechain.io/api (chain id `rougechain-mainnet-1`)
+- Testnet API: https://testnet.rougechain.io/api (chain id `rougechain-devnet-1`, has a faucet)
+- `https://rougechain.io` is the web app, not the API
+
+## Docs
+
+- [Documentation](https://docs.rougechain.io)
+- [SDK guide](https://docs.rougechain.io/advanced/sdk.html)
+- [Smart contracts](https://docs.rougechain.io/advanced/smart-contracts.html)
+- [Token creation](https://docs.rougechain.io/advanced/token-creation.html)
+- [NFT collections and locked editions](https://docs.rougechain.io/nfts/collections.html)
+- [Upgrade schedule](https://docs.rougechain.io/running-a-node/upgrade-schedule.html)
+- [Running a node](https://docs.rougechain.io/running-a-node/index.html)
