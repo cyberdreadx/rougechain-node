@@ -186,7 +186,7 @@ describe("domain separation: a signed message is never a transaction signature",
     expect(fn(nodeRs, "fn check_block_tx_uniqueness(&self, block: &BlockV1)", 900)).toContain("crate::v2_binding::verify_v2_binding_at(tx, block.header.height)");
     expect(nodeRs).toContain("pub const TX_UNIQUENESS_ACTIVATION_HEIGHT: Option<u64> = Some(90);");
     // a block is only accepted at tip + 1, so the heights below activation are closed history
-    expect(fn(nodeRs, "pub fn import_block(&self, block: BlockV1)", 1400)).toContain("if block.header.height != tip.height + 1 {");
+    expect(fn(nodeRs, "pub fn import_block(&self, block: BlockV1)", 3000)).toContain("if block.header.height != tip.height + 1 {");
   });
 
   it("the node verifies a transaction signature over exactly these inputs and no other", () => {
@@ -201,6 +201,7 @@ describe("domain separation: a signed message is never a transaction signature",
       "bytes", // encode_tx_for_signing(tx) / signed_payload bytes
       "bytes_legacy", // encode_tx_v1(legacy)
       "bytes_new", // encode_tx_for_signing(tx)
+      "encode_header_v1(&respelled.header)", // tests (a block's proposer signature, JSON header)
       "encode_tx_for_signing(&m)", // tests
       "encode_tx_for_signing(&t)", // tests
       "encode_tx_for_signing(&t1)", // tests
@@ -208,7 +209,6 @@ describe("domain separation: a signed message is never a transaction signature",
       "encode_tx_for_signing_chain(&t2, CHAIN)", // tests (network-bound V1, first byte `r`)
       "encode_tx_v1(&legacy)", // tests
       "header_bytes", // encode_header_v1 (block proposer, JSON)
-      "payload_bytes", // /api/v2 batch: JSON equal to payload
       "sp.as_bytes()", // signed_payload (JSON object, see above)
       "ts_str.as_bytes()", // validator rate-limit header: a decimal timestamp
       "verify_bytes", // verify_signed_tx / verify_signed_request: JSON equal to payload

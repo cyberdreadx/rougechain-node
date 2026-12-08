@@ -2,6 +2,7 @@ import { Block } from "./pqc-blockchain";
 import { getActiveNetwork, getCoreApiBaseUrl, getCoreApiHeaders } from "./network";
 import { envIsDev } from "./env";
 import { l1TokenDecimals, rawToHuman } from "./token-decimals";
+import { hashToAddress } from "./address";
 
 // RougeChain constants
 export const TOTAL_SUPPLY = 36_000_000_000; // 36 Billion XRGE
@@ -135,6 +136,29 @@ type NodeBlockV1 = {
 };
 
 /** Wallet-relevant transactions in node blocks (as returned by `/api/blocks` or `/api/block/:h`). */
+/** The counterparty shown for a shield or an unshield. */
+export const SHIELDED_POOL_LABEL = "SHIELDED POOL";
+
+/**
+ * The public amounts and account of a shielded-pool transaction body (spec §3.2: `v_in` at byte
+ * 202, `v_out` at 210, both u64 LE in quanta of 10^-9 XRGE; `account` at 226, 32 bytes — for an
+ * unshield the payload of the receiving rouge1 address). Returns whole XRGE, or null when the
+ * body is not one.
+ */
+export function shieldV2PublicSide(bodyHex: unknown): { vIn: number; vOut: number; account: string } | null {
+  if (typeof bodyHex !== "string" || bodyHex.length < 258 * 2 || !/^[0-9a-fA-F]+$/.test(bodyHex)) return null;
+  const u64 = (at: number) => {
+    let v = BigInt(0);
+    for (let i = 7; i >= 0; i--) v = (v << BigInt(8)) | BigInt(parseInt(bodyHex.slice((at + i) * 2, (at + i) * 2 + 2), 16));
+    return Number(v) / 1e9;
+  };
+  try {
+    return { vIn: u64(202), vOut: u64(210), account: hashToAddress(bodyHex.slice(226 * 2, 258 * 2).toLowerCase()) };
+  } catch {
+    return null;
+  }
+}
+
 export function parseNodeBlocks(blocks: NodeBlockV1[]): { tx: Transaction; block: Block }[] {
   const transactions: { tx: Transaction; block: Block }[] = [];
 
@@ -182,6 +206,35 @@ export function parseNodeBlocks(blocks: NodeBlockV1[]): { tx: Transaction; block
           signerPublicKey: proposerPubKey,
         };
 
+        transactions.push({ tx, block });
+      } else if (txType === "shield_v2" || txType === "unshield_v2") {
+        // The public side of a shielded-pool transaction: a shield takes `v_in` from its
+        // account, an unshield pays `v_out` to a rouge1 address. (A private transfer has no
+        // public side and is not listed.)
+        const pub = shieldV2PublicSide(txV1.payload?.shield_v2_body);
+        if (!pub) continue;
+        const shield = txType === "shield_v2";
+        const tx: Transaction = {
+          type: "transfer",
+          from: shield ? fromPubKey : SHIELDED_POOL_LABEL,
+          to: shield ? SHIELDED_POOL_LABEL : pub.account,
+          amount: shield ? pub.vIn : pub.vOut,
+          symbol: "XRGE",
+          timestamp: blockV1.header.time,
+          memo: shield ? "Shield" : "Unshield",
+          fee: 0, // paid inside the pool, not by the account
+          feeRecipient: proposerPubKey,
+        };
+        const block: Block = {
+          index: blockV1.header.height,
+          timestamp: blockV1.header.time,
+          data: JSON.stringify(tx),
+          previousHash: prevHash,
+          hash: blockV1.hash,
+          nonce: 0,
+          signature: proposerSig,
+          signerPublicKey: proposerPubKey,
+        };
         transactions.push({ tx, block });
       } else if (txType === "create_token") {
         try {
@@ -885,7 +938,7 @@ export async function mintTokens(
 
 // Helper functions
 function truncateAddress(address: string): string {
-  if (address === "FAUCET" || address === "GENESIS") return address;
+  if (address === "FAUCET" || address === "GENESIS" || address === SHIELDED_POOL_LABEL) return address;
   if (address.length <= 12) return address;
   return `${address.slice(0, 6)}...${address.slice(-4)}`;
 }

@@ -133,6 +133,25 @@ describe("encoding: exact bytes the node hashes and signs", () => {
     expect(() => encodeTxV1({ ...tx, nonce: new JsonNumber("1.5") } as LosslessJson)).toThrow(/unsigned integer/);
   });
 
+  it("the payload field table lists every field of the node's TxPayload, in the node's order", () => {
+    // A field the node serializes and this table lacks makes every block that uses it fail
+    // closed as "invalid" (this happened with the locked-edition fields).
+    const rust = repo("core/types/src/lib.rs");
+    const body = rust.slice(rust.indexOf("pub struct TxPayload {"));
+    const struct = body.slice(0, body.indexOf("\n}\n"));
+    const nodeFields = [...struct.matchAll(/^\s*pub ([a-z0-9_]+): /gm)].map((m) => m[1]);
+    const ts = repo("packages/core/src/finality-verify.ts");
+    const table = ts.slice(ts.indexOf("const PAYLOAD_FIELDS: Field[] = ["), ts.indexOf("const VOTE_FIELDS"));
+    const tableFields = [...table.matchAll(/\["([a-z0-9_]+)", "[a-z0-9]+", [A-Z]\]/g)].map((m) => m[1]);
+    expect(nodeFields.length).toBeGreaterThan(50);
+    expect(tableFields).toEqual(nodeFields);
+  });
+
+  it("a locked-edition collection encodes as the node serializes it", () => {
+    const tx = parseJsonLossless('{"version":1,"tx_type":"nft_create_collection","from_pub_key":"aa","nonce":7,"payload":{"nft_collection_symbol":"ED","nft_locked_art":true,"nft_art_attributes":{"b":1,"a":[2,"x"]},"nft_public_mint":true},"fee":50.0,"sig":"bb"}');
+    expect(encodeTxV1(tx)).toContain('"nft_locked_art":true,"nft_art_attributes":{"a":[2,"x"],"b":1},"nft_public_mint":true');
+  });
+
   it("the transaction list hash depends on order", () => {
     const a = blocksOf(B249)[0].txs[0], b = blocksOf(B249)[1].txs[0];
     expect(computeTxListHash([a, b])).not.toBe(computeTxListHash([b, a]));

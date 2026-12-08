@@ -2031,8 +2031,49 @@ impl L1Node {
         self.auto_vote_for_block(&block);
         
         self.save_balance_snapshot(block.header.height);
+        self.prune_mempool_after_block(&block);
         eprintln!("[node] Imported block {} from peer", block.header.height);
         Ok(())
+    }
+
+    /// Node-local bookkeeping after a block is accepted (never block validity): drop from the
+    /// mempool the transactions the block contains and every queued SHIELD_V2 transaction the
+    /// pool now refuses (a nullifier the block spent, an anchor or expiry that has passed).
+    /// Without this a node that does not produce kept such a transaction until restart, answered
+    /// "accepted" when it was submitted again (the duplicate rule), and let it hold one of the
+    /// `MAX_MEMPOOL_SHIELD_V2` places.
+    fn prune_mempool_after_block(&self, block: &BlockV1) {
+        use quantum_vault_crypto::{sha256, bytes_to_hex};
+        use quantum_vault_types::encode_tx_v1;
+        let next_height = block.header.height + 1;
+        let mined: HashSet<String> = block.txs.iter().map(|tx| bytes_to_hex(&sha256(&encode_tx_v1(tx)))).collect();
+        let queued_v2: Vec<(String, TxV1)> = match self.mempool.lock() {
+            Ok(mut mempool) => {
+                mempool.retain(|id, _| !mined.contains(id));
+                mempool.iter().filter(|(_, t)| shield_v2::is_shield_v2_type(&t.tx_type)).map(|(id, t)| (id.clone(), t.clone())).collect()
+            }
+            Err(_) => return,
+        };
+        let mut stale: Vec<String> = Vec::new();
+        if !queued_v2.is_empty() {
+            // the pool is read without the mempool lock held (admission takes them in that order)
+            let pool = self.shield_v2_pool().ok();
+            for (id, tx) in &queued_v2 {
+                let still_valid = match (shield_v2_tx_rule(tx, next_height, &self.opts.chain.chain_id), pool.as_ref()) {
+                    (Ok(Some(parsed)), Some(pool)) => pool.validate_block(next_height, &[parsed.pool_tx()]).is_ok(),
+                    (Ok(None), _) => true, // not active at this height: nothing to judge
+                    (Ok(Some(_)), None) => true, // the pool could not be read: keep, the producer filters
+                    (Err(_), _) => false,
+                };
+                if !still_valid { stale.push(id.clone()); }
+            }
+        }
+        if !stale.is_empty() {
+            if let Ok(mut mempool) = self.mempool.lock() { for id in &stale { mempool.remove(id); } }
+        }
+        if let Ok(mut verified) = self.verified_tx_ids.lock() {
+            for id in mined.iter().chain(stale.iter()) { verified.remove(id); }
+        }
     }
 
     /// Read-only copy of every native XRGE balance (canonical address -> quanta), for
@@ -4379,6 +4420,7 @@ impl L1Node {
             };
         };
         // ── COMMIT POINT: the block is durable; everything below is derived bookkeeping ──
+        self.prune_mempool_after_block(&block);
         // Track mined tx hashes to prevent re-adding to mempool
         if let Ok(mut mined) = self.mined_tx_hashes.lock() {
             for tx in &block.txs {
@@ -16542,9 +16584,9 @@ mod shield_v2_daemon_tests {
     }
 
     #[test]
-    fn unscheduled_on_mainnet_testnet_at_1480_and_the_v1_types_stay_suspended() {
-        assert_eq!(shield_v2::SHIELD_V2_ACTIVATION_HEIGHT, None);
-        assert_eq!(crate::upgrades::MAINNET.shield_v2, None);
+    fn mainnet_at_360_testnet_at_1480_and_the_v1_types_stay_suspended() {
+        assert_eq!(shield_v2::SHIELD_V2_ACTIVATION_HEIGHT, Some(360));
+        assert_eq!(crate::upgrades::MAINNET.shield_v2, Some(360));
         assert_eq!(crate::upgrades::TESTNET.shield_v2, Some(1480));
         for ty in ["shield", "shielded_transfer", "unshield"] { assert!(SUSPENDED_TX_TYPES.contains(&ty), "{ty}"); }
         for ty in shield_v2::SHIELD_V2_TX_TYPES { assert!(!SUSPENDED_TX_TYPES.contains(ty), "{ty}"); }
@@ -17086,6 +17128,45 @@ mod shield_v2_daemon_tests {
         set_test_shield_v2(None);
     }
 
+    /// A node that does not produce drops, when it imports a block, the transactions the block
+    /// contains and a queued V2 transaction whose nullifiers the block spent; submitting that
+    /// one again is then refused instead of answered as a duplicate.
+    #[test]
+    fn an_imported_block_clears_the_mempool_of_its_and_of_spent_v2_transactions() {
+        let n = net(1_000.0);
+        let f = fixture();
+        n.reach_activation();
+        n.x.add_tx_to_mempool(f.shield.clone()).unwrap();
+        n.y.add_tx_to_mempool(f.shield.clone()).unwrap();
+        let b = n.x.mine_pending().unwrap().expect("produced");
+        n.y.import_block(b).unwrap();
+        assert!(n.y.mempool.lock().unwrap().is_empty(), "the mined shield left the follower's mempool");
+        // both nodes hold a spend of the same notes: x the transfer, y another transaction with
+        // the same body (as two copies of one wallet make)
+        let mut other = f.transfer.clone();
+        other.payload.shield_v2_proof = Some(format!("{}00", other.payload.shield_v2_proof.as_ref().unwrap()));
+        let other_id = compute_single_tx_hash(&other);
+        n.x.add_tx_to_mempool(f.transfer.clone()).unwrap();
+        n.y.verified_tx_ids.lock().unwrap().insert(other_id.clone());
+        n.y.mempool.lock().unwrap().insert(other_id.clone(), other.clone());
+        // an ordinary queued transaction is not touched
+        let plain_id = "plain".to_string();
+        let mut plain = f.shield.clone();
+        plain.tx_type = "transfer".into();
+        n.y.mempool.lock().unwrap().insert(plain_id.clone(), plain);
+        let b = n.x.mine_pending().unwrap().expect("produced");
+        assert_eq!(b.txs.iter().map(|t| t.tx_type.as_str()).collect::<Vec<_>>(), vec![TRANSFER_TX_TYPE]);
+        n.y.import_block(b).unwrap();
+        assert_eq!(fingerprint(&n.x), fingerprint(&n.y));
+        let left: Vec<String> = n.y.mempool.lock().unwrap().keys().cloned().collect();
+        assert_eq!(left, vec![plain_id], "the spent transaction is gone, the ordinary one stays");
+        assert!(!n.y.verified_tx_ids.lock().unwrap().contains(&other_id));
+        let e = n.y.add_tx_to_mempool(other).unwrap_err();
+        assert!(e.contains("NullifierSpent"), "{e}");
+        assert!(n.x.mempool.lock().unwrap().is_empty());
+        set_test_shield_v2(None);
+    }
+
     /// Spec §4.8 / deliverable 5: before activation the header root is byte-identical to today's.
     /// The mainnet fixture (blocks 1..137, roots verified by the import path from 18) replays to
     /// the same roots and block hashes with SHIELD_V2 unscheduled and scheduled above the tip; at
@@ -17184,6 +17265,7 @@ mod shield_v2_review_node_1_tests {
     /// that this build refuses, or the reverse.
     #[test]
     fn review_r1_1_bare_v2_type_names_pass_every_pre_stage_2_rule() {
+        shield_v2::set_test_shield_v2(None); // the case "not scheduled", whatever this network's height is
         let user = pqc_keygen();
         for ty in shield_v2::SHIELD_V2_TX_TYPES {
             let t = signed(TxV1 { version: 1, tx_type: ty.to_string(), from_pub_key: user.public_key_hex.clone(), nonce: 1,

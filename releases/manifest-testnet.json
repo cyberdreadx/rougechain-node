@@ -2,18 +2,18 @@
   "schema": 1,
   "network": "testnet",
   "chain_id": "rougechain-devnet-1",
-  "version": "1.6.20",
-  "released": "2026-12-07",
-  "source_commit": "de209c8",
+  "version": "1.6.21",
+  "released": "2026-12-08",
+  "source_commit": "8d6f4d2",
   "public_commit": null,
   "binary": {
-    "name": "quantum-vault-daemon-canonsig-de209c8",
-    "url": "https://api.rougechain.io/releases/quantum-vault-daemon-canonsig-de209c8",
+    "name": "quantum-vault-daemon-shield360-8d6f4d2",
+    "url": "https://api.rougechain.io/releases/quantum-vault-daemon-shield360-8d6f4d2",
     "mirrors": [
-      "https://github.com/cyberdreadx/rougechain-node/releases/download/v1.6.20/quantum-vault-daemon-canonsig-de209c8"
+      "https://github.com/cyberdreadx/rougechain-node/releases/download/v1.6.21/quantum-vault-daemon-shield360-8d6f4d2"
     ],
-    "sha256": "dd14ca9024562b73ba26d8cb17eb46021e01febe1a3225b7b8c1001e8ffe4d5a",
-    "size": 29985696
+    "sha256": "fccbe2142d836b74122067b1bd5c0f8eeb264a716cabcef1e9538d85f2761138",
+    "size": 29994328
   },
   "cli": {
     "name": "rougechain-290d4a2",
@@ -94,6 +94,6 @@
       "height": 1700
     }
   ],
-  "notes_url": "https://docs.rougechain.io/running-a-node/release-1.6.20.html",
+  "notes_url": "https://docs.rougechain.io/running-a-node/release-1.6.21.html",
   "min_installer_version": "2.0.0"
 }

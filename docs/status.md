@@ -33,9 +33,11 @@ are therefore **not available**, however an older page or client describes them.
   pool's proof established value balance only and did not bind a withdrawal to a specific note, and
   its prover has no zero-knowledge mode, so it did not deliver privacy. The other types were never
   used on mainnet. The mainnet shielded pool was empty when it was suspended; no funds are affected.
-- *What replaces them.* A redesigned shielded pool (V2) is specified and in development: a
-  Plonky3-based STARK with a hiding mode (proofs of about 190 KB, verify about 6 ms, prove about 3 s
-  on a phone), launching under a 1,000,000 XRGE pool cap before the external audit. It is **not
+- *What replaces them.* A redesigned shielded pool (V2), with its own transaction types
+  (`shield_v2`, `shielded_transfer_v2`, `unshield_v2`): a Plonky3-based STARK with a hiding mode
+  (proofs of about 190 KB, verify about 6 ms). It has run on testnet since block 1480 and
+  **activates on mainnet at block 360** (release 1.6.21), under a 1,000,000 XRGE pool cap and
+  before the external audit. It is **not
   audited**, and nothing may claim audited privacy until it is. The other types are being rebuilt
   with their checks in consensus; no activation height exists. Token allowances are unaffected
   (`approve` / `transfer_from` stay enabled). Treasury decisions for Regenerate use the node-hosted
@@ -130,7 +132,7 @@ contract (`RougeBridgeV2`, since 2026-12-06) is owned by the same kind of 2-of-3
 | Post-quantum authority rotation + deterministic authority schedule | Built and tested, rehearsed end to end on a throwaway network — not in use |
 | Reproducible V3 contract build / audit candidate | Complete |
 | OP-stack deployment rehearsal (local devnet, throwaway keys and token) | Complete |
-| Shielded pool V2 | Specified, in development — see "Suspended since block 245" |
+| Shielded pool V2 | Active on testnet since block 1480; **activates on mainnet at block 360** (release 1.6.21), under a 1,000,000 XRGE pool cap, not audited |
 | XRGE holder staking contract (WASM, fixed reward pot, 3-day unstake delay) | Deployed and tested on **testnet** only — not on mainnet |
 
 ## Consensus redesign — decided 2026-10-06, NOT built
@@ -177,7 +179,7 @@ activation height has been chosen for the V3 bridge.
 | Mintable tokens, contract royalty reads | ✅ Live (block 235) |
 | Monetary-integrity rule | ✅ Live (block 245) |
 | AMM_INTEGRITY (pool transactions all-or-nothing) | ✅ Live (block 260) |
-| Shielded pool V2 | 🟡 In development, unaudited |
+| Shielded pool V2 | 🟡 Mainnet block 360 (release 1.6.21); capped at 1,000,000 XRGE, unaudited |
 | Restoring the other suspended types | ⏳ Being rebuilt, no height |
 | Consensus redesign (forks A–E) | ⏳ Decided, not built; simulator + independent review first |
 | V3 activation | ⏳ Pending |

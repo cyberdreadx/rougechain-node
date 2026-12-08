@@ -5,7 +5,7 @@
 //! (spec §4) are `quantum_vault_shield_v2::pool`; the verifier (spec §2) is
 //! `quantum_vault_shield_v2::verify_spend`.
 //!
-//! **Activation: mainnet `None`, testnet 1480** ([`SHIELD_V2_ACTIVATION_HEIGHT`] for mainnet,
+//! **Activation: mainnet 360, testnet 1480** ([`SHIELD_V2_ACTIVATION_HEIGHT`] for mainnet,
 //! the `shield_v2` field of `upgrades.rs` per network).
 //!
 //! **Before activation — and while it is `None` — consensus is exactly the previous release's**
@@ -71,9 +71,9 @@ use quantum_vault_shield_v2::MAX_PROOF_BYTES;
 use quantum_vault_storage::shield_v2_store::ShieldV2Store;
 use quantum_vault_types::{TxPayload, TxV1};
 
-/// Mainnet activation height of SHIELD_V2 (spec §1.3): **not scheduled**. Testnet's is in
-/// `upgrades.rs` (1480). The node reads `crate::upgrades::current().shield_v2`.
-pub const SHIELD_V2_ACTIVATION_HEIGHT: Option<u64> = None;
+/// Mainnet activation height of SHIELD_V2 (spec §1.3): 360 (owner decision, release 1.6.21).
+/// Testnet's is in `upgrades.rs` (1480). The node reads `crate::upgrades::current().shield_v2`.
+pub const SHIELD_V2_ACTIVATION_HEIGHT: Option<u64> = Some(360);
 
 #[cfg(test)]
 thread_local! {
@@ -964,8 +964,7 @@ mod tests {
     /// an old node never sees. Only the node-local rule refuses them (mempool, producer).
     #[test]
     fn before_activation_consensus_is_the_previous_release_and_only_the_local_rule_refuses() {
-        assert_eq!(SHIELD_V2_ACTIVATION_HEIGHT, None);
-        assert_eq!(crate::upgrades::current().shield_v2, None);
+        set_test_shield_v2(None); // the case "not scheduled", whatever this network's height is
         let t = tx(TRANSFER_TX_TYPE, &transfer_body(), "ab");
         let mut bare = tx(SHIELD_TX_TYPE, &[], "");
         bare.payload = TxPayload::default();

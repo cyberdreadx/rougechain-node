@@ -45,8 +45,8 @@ pub struct UpgradeSchedule {
     /// (`node::MONETARY_INTEGRITY_ACTIVATION_HEIGHT`), testnet 1390.
     pub monetary_integrity: Option<u64>,
     /// SHIELD_V2 (the shielded pool V2, `docs/SHIELDED_POOL_V2_SPEC.md`): the three `*_v2`
-    /// transaction types, the pool state and its state-root section. **Not scheduled on any
-    /// network** (`None` here and in `shield_v2::SHIELD_V2_ACTIVATION_HEIGHT`, spec §1.3); before
+    /// transaction types, the pool state and its state-root section. Mainnet 360
+    /// (`shield_v2::SHIELD_V2_ACTIVATION_HEIGHT`, release 1.6.21), testnet 1480; before
     /// activation a block carrying a `*_v2` transaction or either `shield_v2_*` payload field is
     /// invalid. The height is a compiled constant, never an operator setting.
     pub shield_v2: Option<u64>,
@@ -181,7 +181,7 @@ mod tests {
             token_minting: Some(235),
             contract_nft_royalty: Some(235),
             monetary_integrity: Some(245),
-            shield_v2: None,
+            shield_v2: Some(360),
             chain_id_binding: None,
             contract_chain_id: None,
             amm_integrity: Some(260),
@@ -209,19 +209,17 @@ mod tests {
         assert_eq!(TESTNET.amm_integrity, Some(1440), "AMM_INTEGRITY activates on testnet at 1440");
     }
 
-    /// Spec §1.3: SHIELD_V2 stays `None` on mainnet (and on unknown chains) until the owner
-    /// schedules it; testnet activates at 1480.
+    /// Spec §1.3: SHIELD_V2 activates on mainnet (and every chain that uses the mainnet schedule)
+    /// at 360, on testnet at 1480.
     #[test]
-    fn shield_v2_is_scheduled_on_testnet_only() {
-        assert_eq!(crate::shield_v2::SHIELD_V2_ACTIVATION_HEIGHT, None);
-        assert_eq!(MAINNET.shield_v2, None);
+    fn shield_v2_heights_are_pinned() {
+        assert_eq!(crate::shield_v2::SHIELD_V2_ACTIVATION_HEIGHT, Some(360));
+        assert_eq!(MAINNET.shield_v2, Some(360));
         assert_eq!(TESTNET.shield_v2, Some(1480));
-        assert_eq!(schedule_for(MAINNET_CHAIN_ID).shield_v2, None);
         assert_eq!(schedule_for(TESTNET_CHAIN_ID).shield_v2, Some(1480));
-        for id in ["test", ""] {
-            assert_eq!(schedule_for(id).shield_v2, None, "{id}");
+        for id in [MAINNET_CHAIN_ID, "test", ""] {
+            assert_eq!(schedule_for(id).shield_v2, Some(360), "{id}");
         }
-        assert!(!crate::shield_v2::shield_v2_active(0) && !crate::shield_v2::shield_v2_active(u64::MAX));
     }
 
     /// CHAIN_ID_BINDING and CONTRACT_CHAIN_ID are `None` on every network until the owner

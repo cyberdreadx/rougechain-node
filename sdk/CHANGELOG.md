@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.17.1
+
+### Fixed
+- `verifyTxFinalized`, `verifyBlock` and `encodeTxV1` rejected any block containing a locked-edition collection (`nft_create_collection` with `lockedArt`) as `invalid`: the two fields the node added for locked editions, `nft_locked_art` and `nft_art_attributes`, were missing from the verifier's field table. Blocks without such a transaction were unaffected. No valid block was ever reported as finalized wrongly; the failure was always on the safe side.
+
 ## 1.17.0
 
 Locked-edition NFT collections. They need the node's LOCKED_EDITION upgrade, which is not active on any network yet; until it is, the node refuses a `lockedArt` create with `locked editions are not active on this network yet`.

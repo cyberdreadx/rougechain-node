@@ -257,7 +257,7 @@ const PAYLOAD_FIELDS: Field[] = [
   ["nft_collection_symbol", "str", S], ["nft_collection_name", "str", S], ["nft_collection_id", "str", S], ["nft_description", "str", S],
   ["nft_image", "str", S], ["nft_max_supply", "u64", S], ["nft_royalty_bps", "u16", S], ["nft_royalty_recipient", "str", S],
   ["nft_token_id", "u64", S], ["nft_token_name", "str", S], ["nft_metadata_uri", "str", S], ["nft_attributes", "value", S],
-  ["nft_locked", "bool", S], ["nft_public_mint", "bool", N], ["nft_mint_price", "f64", S], ["nft_token_gate_symbol", "str", S],
+  ["nft_locked", "bool", S], ["nft_locked_art", "bool", S], ["nft_art_attributes", "value", S], ["nft_public_mint", "bool", N], ["nft_mint_price", "f64", S], ["nft_token_gate_symbol", "str", S],
   ["nft_token_gate_amount", "f64", S], ["nft_discount_pct", "u32", S], ["nft_frozen", "bool", S], ["nft_batch_names", "vstr", S],
   ["nft_batch_uris", "vstr", S], ["nft_batch_attributes", "vvalue", S],
   ["shielded_nullifiers", "vstr", S], ["shielded_output_commitments", "vstr", S], ["shielded_proof", "str", S], ["shielded_fee", "u64", S],

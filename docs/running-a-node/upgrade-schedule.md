@@ -20,13 +20,13 @@ reports it in `GET /api/stats` as `upgrade_schedule`. Source: `core/daemon/src/u
 | Signatures commit to the chain id (CHAIN_ID_BINDING) | not scheduled | not scheduled |
 | Contracts read the chain id (CONTRACT_CHAIN_ID) | not scheduled | not scheduled |
 | Pool transactions apply all-or-nothing (AMM_INTEGRITY) | 260 | 1440 |
-| Shielded pool V2 (SHIELD_V2) | not scheduled | **1480** (release 1.6.11) |
+| Shielded pool V2 (SHIELD_V2) | **360** (release 1.6.21) | **1480** (release 1.6.11) |
 | Locked-edition NFT collections (LOCKED_EDITION) | **330** (release 1.6.18) | **1700** (release 1.6.17) |
 
 **Every height in this table has been reached** on both networks, except the `not scheduled` rows
-and SHIELD_V2 on testnet (mainnet passed 260 on 2026-10-10; testnet passed 1440 on 2026-10-09).
-**SHIELD_V2 activates on testnet at block 1480** (scheduled 2026-10-19): every testnet node must
-run release 1.6.11 or later before that block (1.6.10 carried the height but was never published). It is not scheduled on mainnet.
+and SHIELD_V2 on mainnet. SHIELD_V2 has been active on testnet since block 1480 (release 1.6.11).
+**On mainnet it activates at block 360** (scheduled 2026-12-08): every mainnet node must run
+release 1.6.21 or later before that block.
 The other next consensus changes — restoring the types suspended at 245 and the consensus redesign
 decided on 2026-10-06 — have no heights yet and will be announced in advance (see
 [Status & Roadmap](../status.md)).
