@@ -52,6 +52,15 @@ export async function initStorage(): Promise<void> {
     }
 }
 
+/**
+ * Read both storage areas again. A long-lived extension page (the shield tab) calls this when
+ * another page changed them, e.g. the popup locked the wallet or switched the network.
+ */
+export async function reloadStorage(): Promise<void> {
+    initialized = false;
+    await initStorage();
+}
+
 export function getItem(key: string): string | null {
     if (!initialized) {
         // Fallback for sync access before init

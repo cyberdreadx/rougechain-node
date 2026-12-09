@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Loader2, Plus, Upload, KeyRound, Copy, Check, AlertTriangle, ArrowLeft } from "lucide-react";
+import { Loader2, Plus, Upload, KeyRound, Copy, Check, ArrowLeft } from "lucide-react";
 import { registerWalletOnNode } from "../../lib/pqc-messenger";
+import { noteGeneratedPhrase, noteImportedPhrase } from "../../shield/phrase-origin";
 import { persistNewWallet, decryptWallet, type UnifiedWallet } from "../../lib/unified-wallet";
 import { generateMnemonic, validateMnemonic } from "../../lib/mnemonic";
 import { normalizeRecoveryPhrase, prepareImportedWallet, walletFromMnemonic } from "../../lib/messaging-keys";
@@ -37,6 +38,11 @@ export default function CreateWalletScreen({ onCreated }: Props) {
 
         try {
             const phrase = generateMnemonic();
+            // Shielded pool V2: this phrase was generated here, now, so its shielded state may be
+            // made without the restore wait (UI_CONTRACT obligation 1 (a)); only this action does
+            // that. If it fails or the popup closes first, no state is made and the shield screen
+            // later makes one under the wait, the safe default.
+            noteGeneratedPhrase(phrase);
             // Signing AND messaging keys both come from the phrase (website/Qwalla derivation).
             const wallet = walletFromMnemonic(phrase, name.trim());
 
@@ -93,6 +99,7 @@ export default function CreateWalletScreen({ onCreated }: Props) {
         try {
             // Same phrase → same signing key AND same messaging key as the website / Qwalla.
             const wallet = walletFromMnemonic(trimmed, importName.trim());
+            noteImportedPhrase(wallet.mnemonic);
 
             // Require a password before storing — go to the set-password step.
             setPendingWallet(wallet);
@@ -116,7 +123,9 @@ export default function CreateWalletScreen({ onCreated }: Props) {
             const maybe = JSON.parse(text);
             if (maybe && maybe.signingPublicKey && maybe.signingPrivateKey) {
                 // Keeps the backup's messaging keys; derives them only if it has none.
-                setPendingWallet(prepareImportedWallet(maybe as UnifiedWallet));
+                const imported = prepareImportedWallet(maybe as UnifiedWallet);
+                noteImportedPhrase(imported.mnemonic);
+                setPendingWallet(imported);
                 setScreen("set-password");
                 return;
             }
@@ -137,7 +146,9 @@ export default function CreateWalletScreen({ onCreated }: Props) {
             const wallet = await decryptWallet(encryptedImport, importPassword);
             if (!wallet.signingPublicKey || !wallet.signingPrivateKey) throw new Error("no keys");
             // Keeps the backup's messaging keys exactly; derives them only if it has none.
-            setPendingWallet(prepareImportedWallet(wallet));
+            const imported = prepareImportedWallet(wallet);
+            noteImportedPhrase(imported.mnemonic);
+            setPendingWallet(imported);
             setImportPassword("");
             setEncryptedImport("");
             setScreen("set-password");
@@ -151,47 +162,52 @@ export default function CreateWalletScreen({ onCreated }: Props) {
     if (screen === "set-password" && pendingWallet) {
         return (
             <SetPasswordScreen
-                title="Secure your wallet"
-                subtitle="Set a password to encrypt your keys on this device. You'll enter it to unlock the wallet each session."
-                submitLabel="Create Password"
+                title="Set a password"
+                subtitle="It encrypts your keys on this device. You enter it each time you open the wallet."
+                submitLabel="Create password"
                 onSubmit={finalizeWallet}
                 onBack={() => setScreen("home")}
             />
         );
     }
 
+    const back = (onBack: () => void, title: string) => (
+        <header className="onboard-top">
+            <button type="button" className="icon-btn" aria-label="Back" onClick={onBack}>
+                <ArrowLeft size={18} />
+            </button>
+            <h2>{title}</h2>
+        </header>
+    );
+
     // Enter password to decrypt an imported backup file (.pqcbackup / {salt,iv,data})
     if (screen === "import-password") {
         return (
-            <div className="p-4 space-y-4">
-                <button
-                    onClick={() => { setScreen("home"); setEncryptedImport(""); setImportError(""); }}
-                    className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+            <div className="onboard">
+                {back(() => { setScreen("home"); setEncryptedImport(""); setImportError(""); }, "Open backup file")}
+                <form
+                    className="form"
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleDecryptImport();
+                    }}
                 >
-                    <ArrowLeft className="w-4 h-4" /> Back
-                </button>
-                <div className="text-center space-y-1">
-                    <KeyRound className="w-8 h-8 mx-auto text-primary" />
-                    <h2 className="text-lg font-semibold">Unlock backup file</h2>
-                    <p className="text-xs text-muted-foreground">Enter the password you set when you created this backup.</p>
-                </div>
-                <input
-                    type="password"
-                    autoFocus
-                    value={importPassword}
-                    onChange={(e) => setImportPassword(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") handleDecryptImport(); }}
-                    placeholder="Backup password"
-                    className="w-full rounded-lg bg-muted px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary"
-                />
-                {importError && <p className="text-xs text-destructive">{importError}</p>}
-                <button
-                    onClick={handleDecryptImport}
-                    disabled={isRecovering || !importPassword}
-                    className="w-full rounded-lg bg-primary py-2 text-sm font-medium text-primary-foreground disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                    {isRecovering ? <><Loader2 className="w-4 h-4 animate-spin" /> Decrypting…</> : "Import wallet"}
-                </button>
+                    <label className="field">
+                        Backup password
+                        <input
+                            className="input"
+                            type="password"
+                            autoFocus
+                            value={importPassword}
+                            onChange={(e) => setImportPassword(e.target.value)}
+                        />
+                    </label>
+                    <p className="form-hint">The password you chose when you made this backup.</p>
+                    {importError && <p className="form-error" role="alert">{importError}</p>}
+                    <button type="submit" className="btn block" disabled={isRecovering || !importPassword}>
+                        {isRecovering ? <><Loader2 size={15} className="spin" /> Opening…</> : "Import wallet"}
+                    </button>
+                </form>
             </div>
         );
     }
@@ -200,60 +216,30 @@ export default function CreateWalletScreen({ onCreated }: Props) {
     if (screen === "show-seed" && pendingWallet) {
         const words = mnemonic.split(" ");
         return (
-            <div className="flex flex-col h-full p-4 bg-background overflow-y-auto">
-                <div className="flex items-center gap-2 mb-4">
-                    <button onClick={() => setScreen("home")} className="p-1 rounded hover:bg-muted">
-                        <ArrowLeft className="w-4 h-4" />
-                    </button>
-                    <h2 className="text-sm font-bold">Recovery Phrase</h2>
-                </div>
-
-                <div className="p-2.5 rounded-lg bg-destructive/10 border border-destructive/30 mb-3">
-                    <div className="flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
-                        <p className="text-[11px] text-muted-foreground leading-relaxed">
-                            Write these words down and store them safely. <span className="text-destructive font-medium">Never share them.</span> Anyone with this phrase can access your wallet.
-                        </p>
-                    </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-1.5 mb-3">
+            <div className="onboard">
+                {back(() => setScreen("home"), "Recovery phrase")}
+                <p className="notice warning">
+                    Write these {words.length} words down and keep them somewhere safe. Anyone who has them can take everything in this wallet. Never type them into a website.
+                </p>
+                <ol className="phrase-grid">
                     {words.map((word, i) => (
-                        <div key={i} className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-muted/50 border border-border">
-                            <span className="text-[9px] text-muted-foreground w-4 text-right">{i + 1}.</span>
-                            <span className="text-[11px] font-mono text-foreground">{word}</span>
-                        </div>
+                        <li key={i}>
+                            <span>{i + 1}</span>
+                            <code>{word}</code>
+                        </li>
                     ))}
-                </div>
-
-                <button
-                    onClick={handleCopySeed}
-                    className="w-full py-2 rounded-lg bg-secondary text-secondary-foreground text-xs font-medium hover:bg-secondary/80 transition-colors flex items-center justify-center gap-1.5 mb-3"
-                >
-                    {seedCopied ? <><Check className="w-3.5 h-3.5" /> Copied!</> : <><Copy className="w-3.5 h-3.5" /> Copy to Clipboard</>}
+                </ol>
+                <button type="button" className="btn secondary block" onClick={handleCopySeed}>
+                    {seedCopied ? <><Check size={15} /> Copied</> : <><Copy size={15} /> Copy all words</>}
                 </button>
-
-                <label className="flex items-center gap-2 mb-3 cursor-pointer">
-                    <input
-                        type="checkbox"
-                        checked={seedConfirmed}
-                        onChange={e => setSeedConfirmed(e.target.checked)}
-                        className="rounded border-border"
-                    />
-                    <span className="text-[11px] text-muted-foreground">I've saved my recovery phrase</span>
+                <label className="check-row">
+                    <input type="checkbox" checked={seedConfirmed} onChange={(e) => setSeedConfirmed(e.target.checked)} />
+                    <span>I've saved my recovery phrase</span>
                 </label>
-
-                <button
-                    onClick={handleConfirmSeed}
-                    disabled={!seedConfirmed}
-                    className="w-full py-2.5 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors"
-                >
+                <button type="button" className="btn block" onClick={handleConfirmSeed} disabled={!seedConfirmed}>
                     Continue
                 </button>
-
-                <p className="text-[10px] text-muted-foreground text-center mt-3">
-                    BIP-39 → HKDF-SHA256 → ML-DSA-65 derivation
-                </p>
+                <p className="form-hint">This phrase is the only way to restore the wallet. There is no other recovery.</p>
             </div>
         );
     }
@@ -261,111 +247,75 @@ export default function CreateWalletScreen({ onCreated }: Props) {
     // Seed phrase import screen
     if (screen === "import-seed") {
         return (
-            <div className="flex flex-col h-full p-4 bg-background overflow-y-auto">
-                <div className="flex items-center gap-2 mb-4">
-                    <button onClick={() => { setScreen("home"); setImportError(""); }} className="p-1 rounded hover:bg-muted">
-                        <ArrowLeft className="w-4 h-4" />
-                    </button>
-                    <h2 className="text-sm font-bold">Import from Seed Phrase</h2>
-                </div>
-
-                <input
-                    type="text"
-                    placeholder="Wallet name"
-                    value={importName}
-                    onChange={e => setImportName(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg bg-input border border-border text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 mb-2"
-                />
-
-                <textarea
-                    placeholder="Enter your 24-word recovery phrase..."
-                    value={importPhrase}
-                    onChange={e => { setImportPhrase(e.target.value); setImportError(""); }}
-                    rows={4}
-                    className="w-full px-3 py-2 rounded-lg bg-input border border-border text-sm font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 mb-2 resize-none"
-                />
-
-                {importError && (
-                    <p className="text-xs text-destructive mb-2">{importError}</p>
-                )}
-
-                <button
-                    onClick={handleImportSeed}
-                    disabled={!importPhrase.trim() || !importName.trim() || isRecovering}
-                    className="w-full py-2.5 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
+            <div className="onboard">
+                {back(() => { setScreen("home"); setImportError(""); }, "Import recovery phrase")}
+                <form
+                    className="form"
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleImportSeed();
+                    }}
                 >
-                    {isRecovering ? (
-                        <><Loader2 className="w-4 h-4 animate-spin" /> Recovering...</>
-                    ) : (
-                        <><KeyRound className="w-4 h-4" /> Recover Wallet</>
-                    )}
-                </button>
-
-                <p className="text-[10px] text-muted-foreground text-center mt-3">
-                    Same seed phrase always derives the same ML-DSA-65 keypair
-                </p>
+                    <label className="field">
+                        Wallet name
+                        <input className="input" type="text" value={importName} onChange={(e) => setImportName(e.target.value)} placeholder="My Wallet" />
+                    </label>
+                    <label className="field">
+                        Recovery phrase
+                        <textarea
+                            className="input mono"
+                            rows={4}
+                            value={importPhrase}
+                            onChange={(e) => { setImportPhrase(e.target.value); setImportError(""); }}
+                            placeholder="24 words, separated by spaces"
+                            autoComplete="off"
+                            spellCheck={false}
+                        />
+                    </label>
+                    {importError && <p className="form-error" role="alert">{importError}</p>}
+                    <button type="submit" className="btn block" disabled={!importPhrase.trim() || !importName.trim() || isRecovering}>
+                        {isRecovering ? <><Loader2 size={15} className="spin" /> Restoring…</> : <><KeyRound size={15} /> Restore wallet</>}
+                    </button>
+                    <p className="form-hint">The same phrase gives the same wallet here, on rougechain.io and in Qwalla.</p>
+                </form>
             </div>
         );
     }
 
     // Home screen
     return (
-        <div className="flex flex-col items-center justify-center h-full p-6 bg-background">
-            <div className="logo-ring w-16 h-16 mb-4">
-                <img src="/xrge-logo.webp" alt="XRGE" />
+        <div className="onboard onboard-home">
+            <div className="onboard-hero">
+                <img src="/xrge-logo.webp" alt="" />
+                <h1>RougeChain Wallet</h1>
+                <p>A wallet with post-quantum keys. They are made and kept on this device.</p>
             </div>
-
-            <h1 className="text-lg font-bold text-gradient-quantum mb-1">RougeChain Wallet</h1>
-            <p className="text-xs text-muted-foreground text-center mb-6">
-                Quantum-safe cryptocurrency wallet<br />
-                powered by ML-DSA-65 & ML-KEM-768
-            </p>
-
-            <div className="w-full max-w-xs space-y-3">
-                <input
-                    type="text"
-                    placeholder="Wallet name (e.g. My Wallet)"
-                    value={name}
-                    onChange={e => setName(e.target.value)}
-                    onKeyDown={e => e.key === "Enter" && handleCreate()}
-                    className="w-full px-4 py-2.5 rounded-xl bg-input border border-border text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-                />
-
-                <button
-                    onClick={handleCreate}
-                    disabled={!name.trim() || isCreating}
-                    className="w-full py-2.5 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
-                >
-                    {isCreating ? (
-                        <><Loader2 className="w-4 h-4 animate-spin" /> Generating keys...</>
-                    ) : (
-                        <><Plus className="w-4 h-4" /> Create Wallet</>
-                    )}
+            <form
+                className="form"
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleCreate();
+                }}
+            >
+                <label className="field">
+                    Wallet name
+                    <input className="input" type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="My Wallet" />
+                </label>
+                <button type="submit" className="btn block" disabled={!name.trim() || isCreating}>
+                    {isCreating ? <><Loader2 size={15} className="spin" /> Making keys…</> : <><Plus size={15} /> Create wallet</>}
                 </button>
-
-                <div className="relative flex items-center gap-2 py-2">
-                    <div className="flex-1 h-px bg-border" />
-                    <span className="text-[10px] text-muted-foreground">or</span>
-                    <div className="flex-1 h-px bg-border" />
-                </div>
-
-                <button
-                    onClick={() => setScreen("import-seed")}
-                    className="w-full py-2.5 rounded-xl bg-secondary text-secondary-foreground text-sm font-medium hover:bg-secondary/80 transition-colors flex items-center justify-center gap-2"
-                >
-                    <KeyRound className="w-4 h-4" /> Import from Seed Phrase
+            </form>
+            <div className="onboard-or">or</div>
+            <div className="form">
+                <button type="button" className="btn secondary block" onClick={() => setScreen("import-seed")}>
+                    <KeyRound size={15} /> Import recovery phrase
                 </button>
-
-                <label className="w-full py-2.5 rounded-xl bg-muted text-muted-foreground text-sm font-medium hover:bg-muted/80 transition-colors flex items-center justify-center gap-2 cursor-pointer">
-                    <Upload className="w-4 h-4" /> Import Backup File
-                    <input type="file" accept=".json,.pqcbackup" onChange={handleImportFile} className="hidden" />
+                <label className="btn line block">
+                    <Upload size={15} /> Import backup file
+                    <input type="file" accept=".json,.pqcbackup" onChange={handleImportFile} hidden />
                 </label>
             </div>
-
-            <p className="text-[10px] text-muted-foreground text-center mt-6 max-w-xs">
-                Your private keys never leave this device.
-                NIST-approved post-quantum cryptography (FIPS 203 & 204).
-            </p>
+            <p className="form-hint onboard-foot">Signatures: ML-DSA-65 (FIPS 204). Encryption: ML-KEM-768 (FIPS 203).</p>
         </div>
     );
 }

@@ -115,16 +115,21 @@ export async function getWalletBalance(publicKey: string): Promise<WalletBalance
     }
 }
 
-export async function getWalletTransactions(publicKey: string): Promise<WalletTransaction[]> {
+/**
+ * `aliases`: other spellings of this wallet as a recipient. A transfer's recipient is stored as
+ * it was submitted, the public key OR its rouge1 address, so the address must be matched too.
+ */
+export async function getWalletTransactions(publicKey: string, aliases: string[] = []): Promise<WalletTransaction[]> {
     try {
-        return await cachedFetch("blocks", publicKey, () => fetchTransactions(publicKey));
+        return await cachedFetch("blocks", `${publicKey}|${aliases.join(",")}`, () => fetchTransactions(publicKey, aliases));
     } catch (err) {
         console.error("Failed to fetch transactions:", err);
         return [];
     }
 }
 
-async function fetchTransactions(publicKey: string): Promise<WalletTransaction[]> {
+async function fetchTransactions(publicKey: string, aliases: string[] = []): Promise<WalletTransaction[]> {
+    const aliasSet = new Set(aliases.map((a) => a.toLowerCase()));
     const baseUrl = getCoreApiBaseUrl();
     if (!baseUrl) return [];
 
@@ -182,7 +187,7 @@ async function fetchTransactions(publicKey: string): Promise<WalletTransaction[]
                 const tokenSymbol = tx.payload?.token_symbol || tx.payload?.tokenSymbol;
 
                 const isSender = from === publicKey;
-                const isReceiver = to === publicKey;
+                const isReceiver = to === publicKey || (!!to && aliasSet.has(to.toLowerCase()));
                 const isFeeRecipient = proposerPubKey === publicKey && tx.fee > 0;
 
                 if (!isSender && !isReceiver && !isFeeRecipient) continue;

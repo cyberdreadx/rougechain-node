@@ -1,0 +1,294 @@
+/* The approval window: a site asks to connect, sign or send. */
+html:has(body.approval-tab),
+body.approval-tab {
+    width: 100%;
+    height: 100%;
+    min-width: 340px;
+}
+body.approval-tab #root {
+    height: 100vh;
+}
+.ap-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    background: var(--bg);
+    color: var(--ink);
+}
+.ap-loading {
+    height: 100vh;
+}
+.ap-spinner {
+    width: 20px;
+    height: 20px;
+    border: 2px solid var(--violet);
+    border-top-color: transparent;
+    border-radius: 50%;
+    animation: rw-spin 1s linear infinite;
+}
+.ap-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.ap-hero {
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    text-align: center;
+}
+.ap-icon {
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface);
+    color: var(--violet);
+}
+.ap-icon.sign {
+    color: var(--warning);
+    border-color: #5a4a2f;
+}
+.ap-icon.send {
+    color: var(--error);
+    border-color: #6b2a35;
+}
+.ap-ico {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+}
+.ap-ico-lg {
+    width: 24px;
+    height: 24px;
+}
+.ap-ok {
+    color: var(--live);
+}
+.ap-title {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 500;
+    letter-spacing: -0.03em;
+}
+.ap-pill {
+    padding: 2px 9px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font: 10px var(--mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--violet);
+}
+.ap-origin {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    min-width: 0;
+}
+.ap-origin > div {
+    min-width: 0;
+}
+.ap-origin p {
+    margin: 0;
+}
+.ap-favicon {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+    border-radius: 8px;
+    background: var(--raised);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+}
+.ap-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.ap-stack.tight {
+    gap: 5px;
+}
+.ap-stack p,
+.ap-box p,
+.ap-alert p {
+    margin: 0;
+}
+.ap-box {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+.ap-scroll {
+    overflow: auto;
+}
+.ap-h120 {
+    max-height: 120px;
+}
+.ap-h160 {
+    max-height: 160px;
+}
+.ap-h180 {
+    max-height: 180px;
+}
+.ap-h220 {
+    max-height: 220px;
+}
+.ap-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+}
+.ap-row > :first-child,
+.ap-label {
+    flex-shrink: 0;
+    color: var(--muted);
+}
+.ap-value {
+    min-width: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+.ap-small {
+    font-size: 11.5px;
+}
+.ap-strong {
+    font-weight: 600;
+    color: var(--ink);
+}
+.ap-sub {
+    display: block;
+    font-size: 10.5px;
+    color: var(--muted);
+}
+.ap-trunc {
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ap-break {
+    overflow-wrap: anywhere;
+}
+.ap-cap {
+    text-transform: capitalize;
+}
+.ap-caps {
+    font: 10px var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+.ap-lead {
+    font-size: 13px;
+    color: var(--muted);
+    text-align: center;
+}
+.ap-center {
+    text-align: center;
+    justify-content: center;
+}
+.ap-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+}
+.ap-warn-text {
+    color: var(--warning);
+}
+.ap-danger-text {
+    color: var(--error);
+}
+.ap-pre {
+    margin: 0;
+    font: 11.5px/1.5 var(--mono);
+    color: var(--ink);
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+.ap-pre.muted,
+.ap-shell .muted {
+    color: var(--muted);
+}
+.ap-details {
+    font-size: 12px;
+}
+.ap-summary {
+    color: var(--muted);
+    cursor: pointer;
+}
+.ap-summary:hover {
+    color: var(--ink);
+}
+.ap-details .ap-box {
+    margin-top: 8px;
+}
+.ap-alert {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 11px 12px;
+    border-radius: var(--radius);
+}
+.ap-alert.warn {
+    border: 1px solid #7a6238;
+    background: #e5bb7814;
+}
+.ap-alert.danger {
+    border: 2px solid var(--red);
+    background: #f3445922;
+}
+.ap-alert-title {
+    font-size: 13px;
+    font-weight: 600;
+}
+.ap-alert.warn .ap-alert-title,
+.ap-alert.warn .ap-alert-body {
+    color: var(--warning);
+}
+.ap-alert.danger .ap-alert-title {
+    color: var(--error);
+}
+.ap-alert.danger .ap-alert-body {
+    color: #ffd0d6;
+}
+.ap-alert-body {
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+.ap-pay {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--warning);
+    overflow-wrap: anywhere;
+}
+.ap-foot {
+    display: flex;
+    gap: 10px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    flex-shrink: 0;
+}
+.ap-foot .btn {
+    flex: 1;
+}

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="46%" r="62%">
+      <stop offset="0" stop-color="#16123a"/>
+      <stop offset="0.6" stop-color="#090a1f"/>
+      <stop offset="1" stop-color="#03040c"/>
+    </radialGradient>
+    <linearGradient id="sol" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#9945FF"/>
+      <stop offset="0.5" stop-color="#5497D5"/>
+      <stop offset="1" stop-color="#14F195"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14F195"/>
+      <stop offset="0.5" stop-color="#5b7cff"/>
+      <stop offset="1" stop-color="#9945FF"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="2.2"/>
+    </filter>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <clipPath id="disc"><circle cx="64" cy="64" r="64"/></clipPath>
+  </defs>
+  <g clip-path="url(#disc)">
+    <rect width="128" height="128" fill="url(#bg)"/>
+    <circle cx="64" cy="64" r="30" fill="#6a4dff" opacity="0.28" filter="url(#soft)"/>
+    <!-- outer ring -->
+    <circle cx="64" cy="64" r="53" fill="none" stroke="url(#ring)" stroke-width="3" opacity="0.55" filter="url(#glow)"/>
+    <circle cx="64" cy="64" r="53" fill="none" stroke="url(#ring)" stroke-width="1.4"/>
+    <!-- orbits -->
+    <g fill="none" stroke-width="1">
+      <ellipse cx="64" cy="64" rx="47" ry="17" transform="rotate(-28 64 64)" stroke="#14F195" opacity="0.5" filter="url(#glow)"/>
+      <ellipse cx="64" cy="64" rx="47" ry="17" transform="rotate(-28 64 64)" stroke="#7df7c8" opacity="0.75"/>
+      <ellipse cx="64" cy="64" rx="47" ry="17" transform="rotate(28 64 64)" stroke="#9945FF" opacity="0.6" filter="url(#glow)"/>
+      <ellipse cx="64" cy="64" rx="47" ry="17" transform="rotate(28 64 64)" stroke="#c9a2ff" opacity="0.75"/>
+    </g>
+    <!-- electrons -->
+    <g>
+      <circle cx="105.5" cy="42" r="3.2" fill="#14F195" opacity="0.7" filter="url(#glow)"/>
+      <circle cx="105.5" cy="42" r="1.6" fill="#eafff7"/>
+      <circle cx="22.5" cy="42" r="3.2" fill="#9945FF" opacity="0.8" filter="url(#glow)"/>
+      <circle cx="22.5" cy="42" r="1.6" fill="#f3e9ff"/>
+    </g>
+    <!-- Solana mark -->
+    <g filter="url(#glow)" opacity="0.7" fill="url(#sol)">
+      <path d="M45 43h46l-8 9H37z"/><path d="M37 59.5h46l8 9H45z"/><path d="M45 76h46l-8 9H37z"/>
+    </g>
+    <g fill="url(#sol)">
+      <path d="M45 43h46l-8 9H37z"/><path d="M37 59.5h46l8 9H45z"/><path d="M45 76h46l-8 9H37z"/>
+    </g>
+    <g fill="#ffffff" opacity="0.28">
+      <path d="M45 43h46l-1.6 1.8H43.4z"/><path d="M37 59.5h46l1.6 1.8H38.6z"/><path d="M45 76h46l-1.6 1.8H43.4z"/>
+    </g>
+  </g>
+</svg>

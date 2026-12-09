@@ -24,6 +24,7 @@
 - [Signed releases](running-a-node/releases.md)
 - [Automatic updates](running-a-node/auto-update.md)
 - [Network upgrade schedule (mainnet / testnet)](running-a-node/upgrade-schedule.md)
+- [Release 1.6.22 (2026-12): faster transaction forwarding, no lost transfers](running-a-node/release-1.6.22.md)
 - [Release 1.6.21 (2026-12): shielded pool V2 on mainnet at block 360](running-a-node/release-1.6.21.md)
 - [Release 1.6.20 (2026-12): one spelling per block signature](running-a-node/release-1.6.20.md)
 - [Release 1.6.19 (2026-12): block-import robustness](running-a-node/release-1.6.19.md)

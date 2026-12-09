@@ -249,6 +249,14 @@ const str = (v: unknown) => (typeof v === "string" && v ? v : null);
 const numOrNull = (v: unknown) =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
 
+/** An event's fields that have no value for this transaction are left out, like in the raw payload. */
+function withoutEmpty(data: unknown) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return data;
+  return Object.fromEntries(
+    Object.entries(data).filter(([, v]) => v !== null && v !== undefined),
+  );
+}
+
 function payloadJson(payload: Record<string, unknown>) {
   const entries = Object.entries(payload).filter(
     ([k, v]) => v !== null && v !== undefined && k !== "contract_wasm",
@@ -299,6 +307,43 @@ export function TxDetailPage() {
         {(data) => <TxBody tx={data} />}
       </ReadGate>
     </ExplorerMain>
+  );
+}
+
+/**
+ * Liquidity transactions name only the pool; the two tokens come from the pool itself (older
+ * payloads carried them as `token_a_symbol` / `token_b_symbol`, which still win when present).
+ */
+function AmmSection({ payload: p }: { payload: Record<string, unknown> }) {
+  const { t } = useTranslation("explorer");
+  const poolId = str(p.pool_id);
+  const pools = useRead(["pools"], (c) => c.pools(), { enabled: !!poolId });
+  const pool = (pools.data ?? []).find((x) => x.poolId === poolId);
+  const symbolA = str(p.token_a_symbol) ?? pool?.tokenA ?? null;
+  const symbolB = str(p.token_b_symbol) ?? pool?.tokenB ?? null;
+  const amountA = numOrNull(p.amount_a);
+  const amountB = numOrNull(p.amount_b);
+  return (
+    <Section id="tx-amm" title={t("tx.liquidity")}>
+      <DetailList
+        rows={[
+          [t("col.pool"), poolId ?? "—"],
+          ...(symbolA && amountA !== null
+            ? ([
+                [t("tx.tokenA"), <Amount key="a" raw={amountA} symbol={symbolA} />],
+              ] as Rows)
+            : []),
+          ...(symbolB && amountB !== null
+            ? ([
+                [t("tx.tokenB"), <Amount key="b" raw={amountB} symbol={symbolB} />],
+              ] as Rows)
+            : []),
+          ...(numOrNull(p.lp_amount) !== null
+            ? ([[t("col.lpUnits"), fmtInt(numOrNull(p.lp_amount)!)]] as Rows)
+            : []),
+        ]}
+      />
+    </Section>
   );
 }
 
@@ -403,44 +448,7 @@ function TxBody({ tx }: { tx: TxDetail }) {
           />
         </Section>
       )}
-      {isAmm && (
-        <Section id="tx-amm" title={t("tx.liquidity")}>
-          <DetailList
-            rows={[
-              [t("col.pool"), str(p.pool_id) ?? "—"],
-              ...(str(p.token_a_symbol)
-                ? ([
-                    [
-                      t("tx.tokenA"),
-                      <Amount
-                        key="a"
-                        raw={numOrNull(p.amount_a)}
-                        symbol={str(p.token_a_symbol)!}
-                      />,
-                    ],
-                  ] as Rows)
-                : []),
-              ...(str(p.token_b_symbol)
-                ? ([
-                    [
-                      t("tx.tokenB"),
-                      <Amount
-                        key="b"
-                        raw={numOrNull(p.amount_b)}
-                        symbol={str(p.token_b_symbol)!}
-                      />,
-                    ],
-                  ] as Rows)
-                : []),
-              ...(numOrNull(p.lp_amount) !== null
-                ? ([
-                    [t("col.lpUnits"), fmtInt(numOrNull(p.lp_amount)!)],
-                  ] as Rows)
-                : []),
-            ]}
-          />
-        </Section>
-      )}
+      {isAmm && <AmmSection payload={p} />}
       {isContract && (
         <Section
           id="tx-contract"
@@ -568,7 +576,7 @@ function TxBody({ tx }: { tx: TxDetail }) {
                   <pre className="code">
                     {typeof log.data === "string"
                       ? log.data
-                      : JSON.stringify(log.data, null, 2)}
+                      : JSON.stringify(withoutEmpty(log.data), null, 2)}
                   </pre>
                 )}
               </li>

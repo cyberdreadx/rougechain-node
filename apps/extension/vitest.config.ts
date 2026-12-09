@@ -5,7 +5,11 @@ import path from "path";
 // with an in-memory chrome.storage shim installed by the tests that need it (test/chrome-shim.ts).
 export default defineConfig({
     resolve: {
-        alias: { "@": path.resolve(__dirname, "./src") },
+        alias: {
+            "@shield-locale": path.resolve(__dirname, "../site-next/src/i18n/locales"),
+            "@shield": path.resolve(__dirname, "../site-next/src/shield"),
+            "@": path.resolve(__dirname, "./src"),
+        },
     },
     test: {
         environment: "node",

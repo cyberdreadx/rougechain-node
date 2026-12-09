@@ -1,31 +1,38 @@
-/** @type {import('tailwindcss').Config} */
+/**
+ * The older tabs are written with these semantic colour names. They now resolve to the site's
+ * brand palette (packages/brand/tokens.css), so every screen changes with the theme; the
+ * redesigned screens use the classes in src/index.css instead.
+ *
+ * @type {import('tailwindcss').Config}
+ */
 export default {
-    content: ["./src/**/*.{js,ts,jsx,tsx}", "./popup.html"],
+    content: ["./src/**/*.{js,ts,jsx,tsx}", "./popup.html", "./approval.html"],
     theme: {
         extend: {
             colors: {
-                background: "hsl(220 20% 4%)",
-                foreground: "hsl(180 100% 95%)",
-                card: "hsl(220 25% 8%)",
-                "card-foreground": "hsl(180 100% 95%)",
-                primary: "hsl(175 85% 50%)",
-                "primary-foreground": "hsl(220 20% 4%)",
-                secondary: "hsl(220 30% 15%)",
-                "secondary-foreground": "hsl(180 100% 90%)",
-                muted: "hsl(220 25% 12%)",
-                "muted-foreground": "hsl(200 15% 55%)",
-                accent: "hsl(280 80% 60%)",
-                "accent-foreground": "hsl(0 0% 100%)",
-                destructive: "hsl(0 75% 55%)",
-                success: "hsl(150 80% 45%)",
-                warning: "hsl(45 100% 55%)",
-                border: "hsl(220 30% 18%)",
-                input: "hsl(220 30% 15%)",
-                ring: "hsl(175 85% 50%)",
+                background: "#07060c",
+                foreground: "#f5f1fa",
+                card: "#100d18",
+                "card-foreground": "#f5f1fa",
+                // The site's primary control is ink on the dark ground, not a colour.
+                primary: "#f5f1fa",
+                "primary-foreground": "#07060c",
+                secondary: "#181420",
+                "secondary-foreground": "#f5f1fa",
+                muted: "#181420",
+                "muted-foreground": "#a69eaf",
+                accent: "#a481f8",
+                "accent-foreground": "#f5f1fa",
+                destructive: "#ff8394",
+                success: "#69d9bf",
+                warning: "#e5bb78",
+                border: "#2c2636",
+                input: "#07060c",
+                ring: "#a481f8",
             },
             fontFamily: {
-                sans: ["Inter", "system-ui", "sans-serif"],
-                mono: ["JetBrains Mono", "monospace"],
+                sans: ["Space Grotesk", "system-ui", "sans-serif"],
+                mono: ["IBM Plex Mono", "ui-monospace", "monospace"],
             },
         },
     },

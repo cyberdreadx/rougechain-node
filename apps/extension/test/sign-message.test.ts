@@ -410,8 +410,9 @@ describe("approval popup: SignMessageView", () => {
         expect(text(out)).toContain("400 lines");
         expect(text(out)).toContain(`${r.byteLength.toLocaleString("en-US")} bytes`);
         // scrollable, not clipped
-        expect(out).toMatch(/max-h-\[220px\] overflow-auto/);
-        expect(out).not.toMatch(/truncate|line-clamp|text-ellipsis/);
+        // (.ap-scroll = overflow: auto, .ap-h220 = max-height: 220px, in src/approval/approval.css)
+        expect(out).toMatch(/ap-scroll ap-h220/);
+        expect(out).not.toMatch(/truncate|ap-trunc|line-clamp|text-ellipsis/);
     });
 
     it("shows control and invisible characters as visible symbols", () => {
@@ -437,7 +438,7 @@ describe("approval popup: SignMessageView", () => {
         const out = html(r);
         const alert = out.slice(out.indexOf('data-testid="domain-mismatch"'));
         expect(out).toContain('role="alert" data-testid="domain-mismatch"');
-        expect(alert).toMatch(/^[^>]*border-red-500 bg-red-500\/15/);
+        expect(alert).toMatch(/^[^>]*ap-alert danger/);
         expect(text(alert)).toContain("bank.example");
         expect(text(alert)).toContain("tickets.example.com");
         expect(signMessageHasDanger(r)).toBe(true);
@@ -475,8 +476,8 @@ describe("approval popup: SignMessageView", () => {
 });
 
 describe("version", () => {
-    it("the manifests and package.json agree, at 1.9.0 (signMessage since 1.8.0; signatures name the network since 1.9.0)", () => {
+    it("the manifests and package.json agree, at 1.10.0 (signMessage since 1.8.0; signatures name the network since 1.9.0)", () => {
         const root = (p: string) => JSON.parse(readFileSync(path.resolve(here, "..", p), "utf8")).version;
-        expect([root("package.json"), root("manifest.json"), root("public/manifest.json")]).toEqual(["1.9.0", "1.9.0", "1.9.0"]);
+        expect([root("package.json"), root("manifest.json"), root("public/manifest.json")]).toEqual(["1.10.0", "1.10.0", "1.10.0"]);
     });
 });

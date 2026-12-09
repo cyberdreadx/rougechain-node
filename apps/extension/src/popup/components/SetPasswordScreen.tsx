@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Lock, Loader2, Eye, EyeOff, ShieldCheck, AlertTriangle } from "lucide-react";
+import { ArrowLeft, Loader2, Eye, EyeOff, ShieldCheck } from "lucide-react";
 
 interface Props {
     /** Heading, e.g. "Secure your wallet". */
@@ -45,76 +45,59 @@ export default function SetPasswordScreen({ title, subtitle, submitLabel, onSubm
     };
 
     return (
-        <div className="flex flex-col items-center justify-center h-full p-6 bg-background">
-            <div className="logo-ring w-14 h-14 mb-3">
-                <img src="/xrge-logo.webp" alt="XRGE" />
+        <div className="onboard onboard-home">
+            <div className="onboard-hero">
+                <img src="/xrge-logo.webp" alt="" />
+                <h1>{title}</h1>
+                <p>{subtitle}</p>
             </div>
-
-            <h1 className="text-lg font-bold text-gradient-quantum mb-1">{title}</h1>
-            <p className="text-xs text-muted-foreground text-center mb-4 max-w-xs">{subtitle}</p>
-
-            <div className="w-full max-w-xs space-y-3">
-                <div className="relative">
+            <form
+                className="form"
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSubmit();
+                }}
+            >
+                <label className="field">
+                    Password (at least {MIN_LEN} characters)
+                    <span style={{ position: "relative", display: "block" }}>
+                        <input
+                            className="input"
+                            style={{ paddingRight: 40 }}
+                            type={show ? "text" : "password"}
+                            autoComplete="new-password"
+                            autoFocus
+                            value={password}
+                            onChange={(e) => { setPassword(e.target.value); setError(""); }}
+                        />
+                        <button type="button" className="icon-btn" style={{ position: "absolute", right: 3, top: 3 }} aria-label={show ? "Hide password" : "Show password"} onClick={() => setShow(!show)}>
+                            {show ? <EyeOff size={15} /> : <Eye size={15} />}
+                        </button>
+                    </span>
+                </label>
+                <label className="field">
+                    Confirm password
                     <input
+                        className="input"
                         type={show ? "text" : "password"}
-                        placeholder={`Password (min ${MIN_LEN} characters)`}
-                        value={password}
-                        onChange={e => { setPassword(e.target.value); setError(""); }}
-                        className="w-full px-4 py-2.5 rounded-xl bg-input border border-border text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 pr-10"
+                        autoComplete="new-password"
+                        value={confirm}
+                        onChange={(e) => { setConfirm(e.target.value); setError(""); }}
                     />
-                    <button
-                        onClick={() => setShow(!show)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                    >
-                        {show ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                </div>
-
-                <input
-                    type={show ? "text" : "password"}
-                    placeholder="Confirm password"
-                    value={confirm}
-                    onChange={e => { setConfirm(e.target.value); setError(""); }}
-                    onKeyDown={e => e.key === "Enter" && handleSubmit()}
-                    className="w-full px-4 py-2.5 rounded-xl bg-input border border-border text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-                />
-
-                {tooShort && <p className="text-[11px] text-destructive">Use at least {MIN_LEN} characters.</p>}
-                {mismatch && <p className="text-[11px] text-destructive">Passwords don't match.</p>}
-                {error && <p className="text-[11px] text-destructive">{error}</p>}
-
-                <div className="p-2.5 rounded-lg bg-destructive/10 border border-destructive/30">
-                    <div className="flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
-                        <p className="text-[11px] text-muted-foreground leading-relaxed">
-                            There is <span className="text-destructive font-medium">no password recovery</span>. If you
-                            forget it, restore your wallet from the 24-word recovery phrase.
-                        </p>
-                    </div>
-                </div>
-
-                <button
-                    onClick={handleSubmit}
-                    disabled={!canSubmit}
-                    className="w-full py-2.5 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
-                >
-                    {busy ? (
-                        <><Loader2 className="w-4 h-4 animate-spin" /> Securing...</>
-                    ) : (
-                        <><ShieldCheck className="w-4 h-4" /> {submitLabel}</>
-                    )}
+                </label>
+                {tooShort && <p className="form-error">Use at least {MIN_LEN} characters.</p>}
+                {mismatch && <p className="form-error">The two passwords are different.</p>}
+                {error && <p className="form-error" role="alert">{error}</p>}
+                <p className="notice warning">There is no password reset. If you forget it, you restore the wallet from its recovery phrase.</p>
+                <button type="submit" className="btn block" disabled={!canSubmit}>
+                    {busy ? <><Loader2 size={15} className="spin" /> Encrypting…</> : <><ShieldCheck size={15} /> {submitLabel}</>}
                 </button>
-
                 {onBack && (
-                    <button
-                        onClick={onBack}
-                        disabled={busy}
-                        className="w-full py-2 rounded-xl text-muted-foreground text-xs hover:text-foreground transition-colors flex items-center justify-center gap-1.5"
-                    >
-                        <Lock className="w-3.5 h-3.5" /> Back
+                    <button type="button" className="btn ghost block" onClick={onBack} disabled={busy}>
+                        <ArrowLeft size={15} /> Back
                     </button>
                 )}
-            </div>
+            </form>
         </div>
     );
 }

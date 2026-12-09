@@ -21,17 +21,66 @@ pub struct PeerManager {
     health: Arc<RwLock<HashMap<String, PeerHealth>>>,
     self_url: Option<String>,
     node_name: Option<String>,
+    /// This process's node id (`/api/stats` → `node_id`, new at every start). A peer address that
+    /// answers with it is this node itself.
+    self_id: Option<String>,
+    /// Peer addresses found to be this node (never synced from, never sent to, never added again).
+    self_peers: Arc<RwLock<HashSet<String>>>,
+    /// Peer addresses whose identity was read (so each is asked once).
+    identity_checked: Arc<RwLock<HashSet<String>>>,
 }
 
 impl PeerManager {
     pub fn new(initial_peers: Vec<String>, self_url: Option<String>, node_name: Option<String>) -> Self {
-        let peers: HashSet<String> = initial_peers.into_iter().collect();
+        let own = self_url.as_deref().map(normalize_peer_url);
+        let peers: HashSet<String> = initial_peers.into_iter().filter(|p| Some(p) != own.as_ref()).collect();
         Self {
             peers: Arc::new(RwLock::new(peers)),
             peer_names: Arc::new(RwLock::new(HashMap::new())),
             health: Arc::new(RwLock::new(HashMap::new())),
             self_url,
             node_name,
+            self_id: None,
+            self_peers: Arc::new(RwLock::new(HashSet::new())),
+            identity_checked: Arc::new(RwLock::new(HashSet::new())),
+        }
+    }
+
+    /// Give the manager this process's node id, so it can recognise its own addresses.
+    pub fn with_self_id(mut self, node_id: String) -> Self {
+        self.self_id = Some(node_id);
+        self
+    }
+
+    /// Whether `peer_url` is this node: its configured public URL, or an address found to answer
+    /// with this node's id.
+    async fn is_self(&self, normalized: &str) -> bool {
+        if self.self_url.as_deref().map(normalize_peer_url).as_deref() == Some(normalized) {
+            return true;
+        }
+        self.self_peers.read().await.contains(normalized)
+    }
+
+    /// Ask each peer not asked yet for its node id and drop the ones that are this node (its own
+    /// loopback or public address, learnt from configuration or from another node's peer list).
+    /// A node that lists itself forwards every transaction and block to itself and checks its own
+    /// signatures again. A peer that does not answer is asked again at the next call.
+    pub async fn drop_self_peers(&self) {
+        let Some(self_id) = self.self_id.clone() else { return };
+        let unchecked: Vec<String> = {
+            let checked = self.identity_checked.read().await;
+            self.peers.read().await.iter().filter(|p| !checked.contains(*p)).cloned().collect()
+        };
+        for peer in unchecked {
+            let Ok(resp) = http().get(format!("{}/stats", peer)).timeout(Duration::from_secs(3)).send().await else { continue };
+            if !resp.status().is_success() { continue; }
+            let Ok(data) = resp.json::<serde_json::Value>().await else { continue };
+            self.identity_checked.write().await.insert(peer.clone());
+            if data.get("node_id").and_then(|v| v.as_str()) == Some(self_id.as_str()) {
+                self.peers.write().await.remove(&peer);
+                self.self_peers.write().await.insert(peer.clone());
+                eprintln!("[peer] {} is this node — removed from the peer list", peer);
+            }
         }
     }
 
@@ -81,25 +130,20 @@ impl PeerManager {
 
     pub async fn add_peer(&self, peer_url: String) -> bool {
         // Don't add ourselves
-        if let Some(ref self_url) = self.self_url {
-            if peer_url == *self_url {
-                return false;
-            }
-        }
-        
         let normalized = normalize_peer_url(&peer_url);
+        if self.is_self(&normalized).await {
+            return false;
+        }
         let mut peers = self.peers.write().await;
         peers.insert(normalized)
     }
 
     pub async fn add_peer_with_name(&self, peer_url: String, name: Option<String>) -> bool {
         // Don't add ourselves
-        if let Some(ref self_url) = self.self_url {
-            if peer_url == *self_url {
-                return false;
-            }
-        }
         let normalized = normalize_peer_url(&peer_url);
+        if self.is_self(&normalized).await {
+            return false;
+        }
         if let Some(n) = name {
             let mut names = self.peer_names.write().await;
             names.insert(normalized.clone(), n);
@@ -321,7 +365,7 @@ pub(crate) async fn pull_finality_from_peer(peer_url: &str, node: &L1Node) {
     if !node.v2_active(tip) { return; }
     // fetch first (async), verify after (sync) — never more than the per-pass request bound
     let mut fetched: std::collections::HashMap<u64, quantum_vault_types::FinalityProof> = std::collections::HashMap::new();
-    let client = reqwest::Client::new();
+    let client = http();
     let mut h = tip;
     for _ in 0..crate::node::FINALITY_V2_MAX_PROOF_REQUESTS_PER_PASS {
         if h == 0 || !node.v2_active(h) || matches!(node.get_persisted_finality_proof(h), Ok(Some(_))) { break; }
@@ -374,7 +418,7 @@ async fn discover_peers(peer_url: &str) -> Result<Vec<String>, String> {
 /// Register ourselves with a peer
 async fn register_with_peer(peer_url: &str, our_url: &str, node_name: Option<&str>) -> Result<(), String> {
     let url = format!("{}/peers/register", peer_url);
-    let client = reqwest::Client::new();
+    let client = http();
     
     let body = serde_json::json!({
         "peerUrl": our_url,
@@ -439,7 +483,8 @@ pub async fn start_peer_sync(peer_manager: Arc<PeerManager>, node: Arc<L1Node>) 
     // Continuous sync loop
     loop {
         sleep(Duration::from_secs(backoff_secs)).await;
-        
+
+        peer_manager.drop_self_peers().await;
         let peers = peer_manager.get_active_peers().await;
         let mut had_rate_limit = false;
         
@@ -500,7 +545,7 @@ pub async fn start_peer_sync(peer_manager: Arc<PeerManager>, node: Arc<L1Node>) 
             };
             for peer_url in &unnamed_peers {
                 let stats_url = format!("{}/stats", peer_url);
-                let client = reqwest::Client::new();
+                let client = http();
                 if let Ok(resp) = client.get(&stats_url).timeout(Duration::from_secs(3)).send().await {
                     if let Ok(data) = resp.json::<serde_json::Value>().await {
                         if let Some(name) = data.get("node_name").or_else(|| data.get("nodeName")).and_then(|v| v.as_str()) {
@@ -523,7 +568,7 @@ pub async fn broadcast_block(peers: &[String], block: &BlockV1) {
         let block_clone = block.clone();
         
         tokio::spawn(async move {
-            let client = reqwest::Client::new();
+            let client = http();
             match client
                 .post(&url)
                 .json(&block_clone)
@@ -547,29 +592,106 @@ pub async fn broadcast_block(peers: &[String], block: &BlockV1) {
 
 use quantum_vault_types::TxV1;
 
-/// Broadcast a transaction to all peers
+/// One HTTP client for everything this node sends to peers: connections are kept open and
+/// reused (a client per request opened a new connection, and for https a new TLS session, for
+/// every transaction).
+fn http() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(reqwest::Client::new)
+}
+
+/// Most transactions in one `/tx/broadcast-batch` request (the receiving route refuses more).
+pub const TX_GOSSIP_BATCH_MAX: usize = 64;
+/// Transactions waiting to be forwarded beyond which new ones are not queued. Forwarding is best
+/// effort: a peer also learns every transaction from the block that carries it.
+const TX_GOSSIP_QUEUE_MAX: usize = 20_000;
+/// How long forwarding waits for more transactions before sending what it has.
+const TX_GOSSIP_LINGER: Duration = Duration::from_millis(25);
+/// A peer that refused the batch route (an older release, or a proxy) gets single requests
+/// until this much time has passed.
+const TX_GOSSIP_BATCH_RETRY: Duration = Duration::from_secs(600);
+
+static TX_GOSSIP_QUEUED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Forward a transaction to all peers.
+///
+/// The transaction is queued; a background task sends what has gathered to each peer in one
+/// `/tx/broadcast-batch` request (single `/tx/broadcast` requests to a peer without that route).
+/// One request per transaction per peer made forwarding, not block production, the limit on how
+/// many transactions a node could take.
 pub fn broadcast_tx(peers: &[String], tx: &TxV1) {
-    for peer in peers {
-        let url = format!("{}/tx/broadcast", peer);
-        let tx_clone = tx.clone();
-        let tx_type = tx.tx_type.clone();
-        
-        tokio::spawn(async move {
-            let client = reqwest::Client::new();
-            match client
-                .post(&url)
-                .json(&tx_clone)
-                .timeout(Duration::from_secs(5))
-                .send()
-                .await
-            {
-                Ok(res) if res.status().is_success() => {
-                    eprintln!("[peer] Broadcast tx ({}) to {}", tx_type, url);
+    use std::sync::atomic::Ordering;
+    if peers.is_empty() {
+        return;
+    }
+    static QUEUE: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<(Vec<String>, TxV1)>> = std::sync::OnceLock::new();
+    let queue = QUEUE.get_or_init(|| {
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(tx_gossip_loop(receiver));
+        sender
+    });
+    if TX_GOSSIP_QUEUED.load(Ordering::Relaxed) >= TX_GOSSIP_QUEUE_MAX {
+        return;
+    }
+    if queue.send((peers.to_vec(), tx.clone())).is_ok() {
+        TX_GOSSIP_QUEUED.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Group queued transactions by peer, keeping their order. Pure, for the test.
+fn group_by_peer(items: Vec<(Vec<String>, TxV1)>) -> Vec<(String, Vec<TxV1>)> {
+    let mut order: Vec<String> = Vec::new();
+    let mut by_peer: HashMap<String, Vec<TxV1>> = HashMap::new();
+    for (peers, tx) in items {
+        for peer in peers {
+            if !by_peer.contains_key(&peer) { order.push(peer.clone()); }
+            by_peer.entry(peer).or_default().push(tx.clone());
+        }
+    }
+    order.into_iter().map(|p| { let txs = by_peer.remove(&p).unwrap_or_default(); (p, txs) }).collect()
+}
+
+async fn tx_gossip_loop(mut receiver: tokio::sync::mpsc::UnboundedReceiver<(Vec<String>, TxV1)>) {
+    use std::sync::atomic::Ordering;
+    // peer → when the batch route may be tried again
+    let no_batch: Arc<RwLock<HashMap<String, Instant>>> = Arc::new(RwLock::new(HashMap::new()));
+    while let Some(first) = receiver.recv().await {
+        sleep(TX_GOSSIP_LINGER).await;
+        let mut items = vec![first];
+        while items.len() < 1024 {
+            match receiver.try_recv() { Ok(item) => items.push(item), Err(_) => break }
+        }
+        TX_GOSSIP_QUEUED.fetch_sub(items.len().min(TX_GOSSIP_QUEUED.load(Ordering::Relaxed)), Ordering::Relaxed);
+        for (peer, txs) in group_by_peer(items) {
+            let no_batch = no_batch.clone();
+            tokio::spawn(async move {
+                let mut sent = 0usize;
+                for chunk in txs.chunks(TX_GOSSIP_BATCH_MAX) {
+                    let singles = no_batch.read().await.get(&peer).map(|until| Instant::now() < *until).unwrap_or(false);
+                    if !singles {
+                        match http().post(format!("{}/tx/broadcast-batch", peer)).json(&chunk).timeout(Duration::from_secs(10)).send().await {
+                            Ok(res) if res.status().is_success() => { sent += chunk.len(); continue; }
+                            // no such route there (older release) or a proxy that refuses it
+                            Ok(res) if matches!(res.status().as_u16(), 403 | 404 | 405) => {
+                                no_batch.write().await.insert(peer.clone(), Instant::now() + TX_GOSSIP_BATCH_RETRY);
+                            }
+                            Ok(_) => continue,   // refused for another reason: not retried one by one
+                            Err(_) => break,     // peer offline
+                        }
+                    }
+                    for tx in chunk {
+                        match http().post(format!("{}/tx/broadcast", peer)).json(tx).timeout(Duration::from_secs(5)).send().await {
+                            Ok(res) if res.status().is_success() => sent += 1,
+                            Ok(_) => {}          // peer may already have it
+                            Err(_) => break,     // peer offline
+                        }
+                    }
                 }
-                Ok(_) => {} // Peer may already have it
-                Err(_) => {} // Peer offline
-            }
-        });
+                if sent > 0 {
+                    eprintln!("[peer] Forwarded {} transaction(s) to {}", sent, peer);
+                }
+            });
+        }
     }
 }
 
@@ -582,7 +704,7 @@ pub fn forward_shield_v2_tx(peers: &[String], tx: &TxV1) {
         let base = peer.trim_end_matches('/').to_string();
         let tx_clone = tx.clone();
         tokio::spawn(async move {
-            let client = reqwest::Client::new();
+            let client = http();
             let submit = client
                 .post(format!("{}/shield-v2/submit", base))
                 .json(&tx_clone)
@@ -605,5 +727,38 @@ pub fn forward_shield_v2_tx(peers: &[String], tx: &TxV1) {
                 _ => {} // peer offline, already has it, or refused it
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod gossip_tests {
+    use super::*;
+
+    fn tx(nonce: u64) -> TxV1 {
+        TxV1 { version: 1, tx_type: "transfer".into(), from_pub_key: "aa".into(), nonce, payload: Default::default(), fee: 1.0, sig: String::new(), signed_payload: None }
+    }
+
+    #[test]
+    fn queued_transactions_are_grouped_per_peer_in_order() {
+        let (a, b) = ("http://a/api".to_string(), "http://b/api".to_string());
+        let grouped = group_by_peer(vec![(vec![a.clone(), b.clone()], tx(1)), (vec![a.clone()], tx(2)), (vec![b.clone(), a.clone()], tx(3))]);
+        let nonces = |p: &str| grouped.iter().find(|(peer, _)| peer == p).map(|(_, t)| t.iter().map(|x| x.nonce).collect::<Vec<_>>()).unwrap();
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(nonces(&a), vec![1, 2, 3]);
+        assert_eq!(nonces(&b), vec![1, 3]);
+    }
+
+    #[tokio::test]
+    async fn a_node_does_not_keep_its_own_addresses_as_peers() {
+        // the configured public URL is dropped from the initial list, in either spelling
+        let pm = PeerManager::new(parse_peers("https://me.example,https://other.example/api"), Some("https://me.example/".into()), None);
+        assert_eq!(pm.get_peers().await, vec!["https://other.example/api".to_string()]);
+        assert!(!pm.add_peer("https://me.example".into()).await);
+        assert!(!pm.add_peer("https://me.example/api".into()).await);
+        // an address found to be this node is not added again
+        pm.self_peers.write().await.insert("http://127.0.0.1:5101/api".into());
+        assert!(!pm.add_peer("http://127.0.0.1:5101".into()).await);
+        assert!(!pm.add_peer_with_name("http://127.0.0.1:5101/api".into(), Some("x".into())).await);
+        assert!(pm.add_peer("https://third.example".into()).await);
     }
 }

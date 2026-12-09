@@ -1,0 +1,166 @@
+/* The shield screen: a full browser tab. Tokens and components come from ../index.css. */
+html:has(body.shield-tab),
+body.shield-tab,
+body.shield-tab #root {
+    width: auto;
+    height: auto;
+    overflow: visible;
+}
+html:has(body.shield-tab) {
+    overflow-y: auto;
+}
+body.shield-tab {
+    min-height: 100vh;
+}
+.shield-page {
+    display: grid;
+    gap: 14px;
+    width: min(720px, 100% - 32px);
+    margin: 0 auto;
+    padding: 20px 0 48px;
+}
+.shield-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+.shield-title h1 {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 500;
+    letter-spacing: -0.045em;
+}
+.shield-title p {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 13px;
+}
+.shield-statement p {
+    margin: 3px 0;
+}
+.shield-statement strong {
+    color: var(--warning);
+    font-weight: 500;
+}
+.shield-card {
+    display: grid;
+    gap: 10px;
+    padding: 16px;
+}
+.shield-card h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 500;
+}
+.shield-card h3 {
+    margin: 6px 0 0;
+    font-size: 13px;
+    font-weight: 500;
+}
+.shield-card p {
+    margin: 0;
+    font-size: 13px;
+}
+.shield-card code {
+    overflow-wrap: anywhere;
+}
+.shield-qr {
+    width: min(260px, 100%);
+    height: auto;
+    image-rendering: pixelated;
+    background: #fff;
+    border-radius: 6px;
+    justify-self: start;
+}
+.shield-fingerprint code {
+    font-size: 14px;
+    letter-spacing: 0.04em;
+    color: var(--ink);
+}
+.shield-balances {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+}
+.shield-balance {
+    display: grid;
+    gap: 2px;
+    align-content: start;
+    font-size: 12px;
+    color: var(--muted);
+}
+.shield-balance strong {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--ink);
+}
+.shield-balance small,
+.shield-list small {
+    font-size: 11px;
+    color: var(--muted);
+}
+.shield-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 8px;
+    font-size: 13px;
+}
+.shield-list li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: baseline;
+    overflow-wrap: anywhere;
+}
+.shield-tag {
+    font-size: 11px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--muted);
+}
+.shield-tag.warn {
+    border-color: var(--error);
+    color: var(--error);
+}
+.shield-dialog {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px;
+    display: grid;
+    gap: 8px;
+}
+.shield-check {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    font-size: 13px;
+}
+.shield-quiet-link {
+    background: none;
+    border: 0;
+    padding: 0;
+    text-decoration: underline;
+    color: var(--muted);
+    font-size: 12px;
+    justify-self: start;
+}
+.shield-card .actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.btn.small {
+    min-height: 30px;
+    padding: 4px 11px;
+    font-size: 12px;
+    justify-self: start;
+}
+.shield-unlock .splash {
+    position: static;
+    min-height: 0;
+    height: auto;
+    padding: 8px 0 0 !important;
+}

@@ -1,87 +1,78 @@
-import { useState, useMemo, useEffect } from "react";
-import { Lock, LogOut, Globe, Clock, Download, Shield, ExternalLink, KeyRound, Copy, Check, Eye, EyeOff, Wallet, Link2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Check, Download, ExternalLink, Eye, EyeOff, Lock, Trash2, X } from "lucide-react";
 import type { UnifiedWallet } from "../../lib/unified-wallet";
 import { deriveEvmAccount } from "../../lib/evm-wallet";
-import {
-    lockUnifiedWallet,
-    clearUnifiedWallet,
-    getVaultSettings,
-    saveVaultSettings,
-    exportWalletBackup,
-} from "../../lib/unified-wallet";
-import {
-    getCustomNodeUrl,
-    setCustomNodeUrl,
-    getActiveNetwork,
-    setActiveNetwork,
-    type NetworkType,
-} from "../../lib/network";
+import { clearUnifiedWallet, exportWalletBackup, getVaultSettings, hasEncryptedWallet, listVaultWallets, lockUnifiedWallet, saveVaultSettings, setActiveWallet } from "../../lib/unified-wallet";
+import { invalidateAll } from "../../lib/api-cache";
+import { getActiveNetwork, getCustomNodeUrl, setActiveNetwork, setCustomNodeUrl, type NetworkType } from "../../lib/network";
+import { useRougeAddress } from "../wallet/data";
+import { CopyText, toast } from "../wallet/ui";
 
 interface Props {
     wallet: UnifiedWallet;
     onLock: () => void;
     onDisconnect: () => void;
+    onSwitch?: (wallet: UnifiedWallet) => void;
 }
 
-export default function SettingsTab({ wallet, onLock, onDisconnect }: Props) {
-    const [lockPassword, setLockPassword] = useState("");
+const SITE_KEYS = ["rougechain-connected-sites", "rougechain-evm-origins"] as const;
+const parseList = (v: unknown): unknown[] => {
+    try {
+        return typeof v === "string" ? JSON.parse(v) : [];
+    } catch {
+        return [];
+    }
+};
+
+export default function SettingsTab({ wallet, onLock, onDisconnect, onSwitch }: Props) {
     const [nodeUrl, setNodeUrl] = useState(getCustomNodeUrl());
-    const [network, setNetwork] = useState<NetworkType>(getActiveNetwork());
+    const network = getActiveNetwork();
     const [autoLock, setAutoLock] = useState(getVaultSettings().autoLockMinutes);
     const [showExport, setShowExport] = useState(false);
     const [backupPassword, setBackupPassword] = useState("");
     const [backupBusy, setBackupBusy] = useState(false);
     const [backupError, setBackupError] = useState("");
-    const [showSeedPhrase, setShowSeedPhrase] = useState(false);
-    const [seedCopied, setSeedCopied] = useState(false);
-    const [evmCopied, setEvmCopied] = useState(false);
+    const [showPhrase, setShowPhrase] = useState(false);
+    const [confirmRemove, setConfirmRemove] = useState(false);
     const evmAccount = useMemo(() => deriveEvmAccount(wallet.mnemonic), [wallet.mnemonic]);
+    const { full: address } = useRougeAddress(wallet.signingPublicKey);
+    const wallets = listVaultWallets();
 
-    // Sites allowed to talk to the wallet (RougeChain provider and the EVM provider). Any https
-    // site can ASK to connect; only the ones approved here can request signatures.
+    // Sites allowed to talk to the wallet (the RougeChain provider and the EVM provider). Any
+    // https site can ASK to connect; only the ones approved here can request signatures.
     const [connectedSites, setConnectedSites] = useState<string[]>([]);
     const loadConnectedSites = () => {
-        chrome.storage.local.get(["rougechain-connected-sites", "rougechain-evm-origins"], (data) => {
-            const parse = (v: unknown) => { try { return typeof v === "string" ? JSON.parse(v) : []; } catch { return []; } };
-            const rc = (parse(data["rougechain-connected-sites"]) as { origin: string }[]).map(s => s.origin);
-            const evm = parse(data["rougechain-evm-origins"]) as string[];
+        chrome.storage.local.get([...SITE_KEYS], (data) => {
+            const rc = (parseList(data[SITE_KEYS[0]]) as { origin: string }[]).map((s) => s.origin);
+            const evm = parseList(data[SITE_KEYS[1]]) as string[];
             setConnectedSites([...new Set([...rc, ...evm])].sort());
         });
     };
     useEffect(loadConnectedSites, []);
     const disconnectSite = (origin: string) => {
-        chrome.storage.local.get(["rougechain-connected-sites", "rougechain-evm-origins"], (data) => {
-            const parse = (v: unknown) => { try { return typeof v === "string" ? JSON.parse(v) : []; } catch { return []; } };
-            const rc = (parse(data["rougechain-connected-sites"]) as { origin: string }[]).filter(s => s.origin !== origin);
-            const evm = (parse(data["rougechain-evm-origins"]) as string[]).filter(o => o !== origin);
-            chrome.storage.local.set({
-                "rougechain-connected-sites": JSON.stringify(rc),
-                "rougechain-evm-origins": JSON.stringify(evm),
-            }, loadConnectedSites);
+        chrome.storage.local.get([...SITE_KEYS], (data) => {
+            const rc = (parseList(data[SITE_KEYS[0]]) as { origin: string }[]).filter((s) => s.origin !== origin);
+            const evm = (parseList(data[SITE_KEYS[1]]) as string[]).filter((o) => o !== origin);
+            chrome.storage.local.set({ [SITE_KEYS[0]]: JSON.stringify(rc), [SITE_KEYS[1]]: JSON.stringify(evm) }, loadConnectedSites);
         });
     };
 
-    const handleLock = async () => {
-        if (!lockPassword) return;
-        try {
-            await lockUnifiedWallet(lockPassword);
-            setLockPassword("");
-            onLock();
-        } catch (err) {
-            console.error("Lock failed:", err);
-        }
+    // Every screen reads the network when it is drawn and caches what the node told it, so a
+    // change of network (or node) drops the cache and opens the popup afresh.
+    const reopen = () => {
+        invalidateAll();
+        window.setTimeout(() => window.location.reload(), 150); // let the setting reach storage
     };
-
-    const handleDisconnect = () => {
-        if (confirm("This will permanently delete your wallet from this extension. Make sure you have a backup!")) {
-            clearUnifiedWallet();
-            onDisconnect();
-        }
+    const chooseNetwork = (next: NetworkType) => {
+        if (next === network) return;
+        setActiveNetwork(next);
+        reopen();
     };
-
-    const handleSaveNode = () => {
-        setCustomNodeUrl(nodeUrl);
-        setActiveNetwork(network);
+    const saveNode = () => {
+        const url = nodeUrl.trim();
+        if (url && !/^https?:\/\//i.test(url)) return toast.error("That is not a web address", "It should start with https://");
+        setCustomNodeUrl(url);
+        reopen();
     };
 
     const handleAutoLock = (minutes: number) => {
@@ -89,20 +80,15 @@ export default function SettingsTab({ wallet, onLock, onDisconnect }: Props) {
         saveVaultSettings({ autoLockMinutes: minutes });
     };
 
-    // Export an ENCRYPTED, portable `.pqcbackup` (PBKDF2-600k + AES-256-GCM, the same
-    // base64 envelope rougechain.io and Qwalla use) — never the plaintext wallet, which
-    // would write the seed phrase and private keys to disk in the clear.
+    // An ENCRYPTED, portable `.pqcbackup` (PBKDF2-600k + AES-256-GCM, the same envelope the
+    // website and Qwalla use), never the plaintext wallet.
     const handleExportBackup = async () => {
-        if (backupPassword.length < 8) {
-            setBackupError("Use at least 8 characters.");
-            return;
-        }
+        if (backupPassword.length < 8) return setBackupError("Use at least 8 characters.");
         setBackupBusy(true);
         setBackupError("");
         try {
             const encrypted = await exportWalletBackup(wallet, backupPassword);
-            const blob = new Blob([encrypted], { type: "application/octet-stream" });
-            const url = URL.createObjectURL(blob);
+            const url = URL.createObjectURL(new Blob([encrypted], { type: "application/octet-stream" }));
             const a = document.createElement("a");
             a.href = url;
             a.download = `rougechain-wallet-${wallet.displayName}.pqcbackup`;
@@ -110,291 +96,269 @@ export default function SettingsTab({ wallet, onLock, onDisconnect }: Props) {
             URL.revokeObjectURL(url);
             setBackupPassword("");
             setShowExport(false);
+            toast.success("Backup saved", "Keep the file and its password in different places.");
         } catch (err) {
             console.error("Backup export failed:", err);
-            setBackupError("Export failed — please try again.");
+            setBackupError("The backup could not be written. Try again.");
         } finally {
             setBackupBusy(false);
         }
     };
 
     return (
-        <div className="flex flex-col h-full overflow-y-auto">
-            {/* Wallet info */}
-            <div className="p-3 border-b border-border">
-                <div className="flex items-center gap-2 mb-2">
-                    <div className="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center">
-                        <Shield className="w-4 h-4 text-primary" />
-                    </div>
-                    <div className="min-w-0">
-                        <p className="text-xs font-medium text-foreground">{wallet.displayName}</p>
-                        <p className="text-[10px] text-muted-foreground font-mono truncate">
-                            {wallet.signingPublicKey.substring(0, 20)}...
-                        </p>
-                    </div>
+        <div className="view">
+            <section className="panel">
+                <div className="panel-head">
+                    <h2>{wallets.length > 1 ? "Wallets" : "Wallet"}</h2>
+                    {hasEncryptedWallet() && (
+                        <button
+                            type="button"
+                            className="btn ghost small"
+                            onClick={async () => {
+                                await lockUnifiedWallet();
+                                onLock();
+                            }}
+                        >
+                            <Lock size={13} aria-hidden="true" /> Lock
+                        </button>
+                    )}
                 </div>
-            </div>
-
-            {/* Lock wallet */}
-            <div className="p-3 border-b border-border">
-                <div className="flex items-center gap-2 mb-2">
-                    <Lock className="w-3.5 h-3.5 text-primary" />
-                    <span className="text-xs font-medium text-foreground">Lock Wallet</span>
-                </div>
-                <div className="flex gap-2">
-                    <input
-                        type="password"
-                        placeholder="Set password"
-                        value={lockPassword}
-                        onChange={e => setLockPassword(e.target.value)}
-                        className="flex-1 px-3 py-1.5 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
-                    <button
-                        onClick={handleLock}
-                        disabled={!lockPassword}
-                        className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-50"
-                    >
-                        Lock
-                    </button>
-                </div>
-            </div>
-
-            {/* Connected sites */}
-            <div className="p-3 border-b border-border">
-                <div className="flex items-center gap-2 mb-2">
-                    <Link2 className="w-3.5 h-3.5 text-primary" />
-                    <span className="text-xs font-medium text-foreground">Connected Sites</span>
-                </div>
-                {connectedSites.length === 0 ? (
-                    <p className="text-[10px] text-muted-foreground">No sites connected. A site must ask, and you must approve, before it can see your address or request signatures.</p>
-                ) : (
-                    <div className="space-y-1">
-                        {connectedSites.map(origin => (
-                            <div key={origin} className="flex items-center justify-between gap-2 rounded-lg bg-secondary/40 px-2 py-1.5">
-                                <span className="text-[10px] font-mono text-foreground truncate">{origin.replace(/^https:\/\//, "")}</span>
+                {wallets.length > 1 ? (
+                    <ul className="asset-rows">
+                        {wallets.map((w) => (
+                            <li key={w.id}>
                                 <button
-                                    onClick={() => disconnectSite(origin)}
-                                    className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-destructive"
-                                    title={`Disconnect ${origin}`}
+                                    type="button"
+                                    className="row"
+                                    aria-pressed={w.active}
+                                    onClick={() => {
+                                        if (w.active) return;
+                                        const next = setActiveWallet(w.id);
+                                        if (next) {
+                                            invalidateAll();
+                                            onSwitch?.(next);
+                                            toast.info(`Now using ${next.displayName}`);
+                                        }
+                                    }}
                                 >
-                                    <X className="w-3 h-3" /> Disconnect
+                                    <span className="asset-name">
+                                        <strong>{w.displayName}</strong>
+                                        <small className="mono">
+                                            {w.signingPublicKey.slice(0, 10)}…{w.signingPublicKey.slice(-6)}
+                                        </small>
+                                    </span>
+                                    {w.active && <Check size={15} style={{ color: "var(--live)" }} aria-label="In use" />}
                                 </button>
-                            </div>
+                            </li>
                         ))}
+                    </ul>
+                ) : (
+                    <p style={{ margin: "0 0 8px", fontWeight: 500 }}>{wallet.displayName}</p>
+                )}
+                {address && (
+                    <div style={{ marginTop: wallets.length > 1 ? 10 : 0 }}>
+                        <CopyText value={address} label="address" />
                     </div>
                 )}
-            </div>
+            </section>
 
-            {/* Auto-lock timer */}
-            <div className="p-3 border-b border-border">
-                <div className="flex items-center gap-2 mb-2">
-                    <Clock className="w-3.5 h-3.5 text-primary" />
-                    <span className="text-xs font-medium text-foreground">Auto-Lock</span>
+            <section className="panel">
+                <div className="panel-head">
+                    <h2>Network</h2>
                 </div>
-                <div className="flex gap-1">
-                    {[1, 5, 15, 30].map(mins => (
-                        <button
-                            key={mins}
-                            onClick={() => handleAutoLock(mins)}
-                            className={`flex-1 py-1.5 rounded-lg text-[10px] font-medium transition-colors ${autoLock === mins
-                                    ? "bg-primary text-primary-foreground"
-                                    : "bg-secondary text-secondary-foreground hover:bg-secondary/80"
-                                }`}
-                        >
-                            {mins}m
+                <div className="chip-row">
+                    {(["mainnet", "testnet"] as const).map((n) => (
+                        <button key={n} type="button" className={`chip${network === n ? " active" : ""}`} aria-pressed={network === n} onClick={() => chooseNetwork(n)}>
+                            {n === "mainnet" ? "Mainnet" : "Testnet"}
                         </button>
                     ))}
                 </div>
-            </div>
-
-            {/* Node configuration */}
-            <div className="p-3 border-b border-border">
-                <div className="flex items-center gap-2 mb-2">
-                    <Globe className="w-3.5 h-3.5 text-primary" />
-                    <span className="text-xs font-medium text-foreground">Node</span>
-                </div>
-                <input
-                    type="text"
-                    placeholder="Custom node URL (optional)"
-                    value={nodeUrl}
-                    onChange={e => setNodeUrl(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary mb-2"
-                />
-                <div className="flex gap-2">
-                    <button
-                        onClick={() => { setNetwork("testnet"); handleSaveNode(); }}
-                        className={`flex-1 py-1.5 rounded-lg text-xs font-medium transition-colors ${network === "testnet"
-                                ? "bg-warning/20 text-warning"
-                                : "bg-secondary text-secondary-foreground hover:bg-secondary/80"
-                            }`}
-                    >
-                        Testnet
-                    </button>
-                    <button
-                        onClick={() => { setNetwork("mainnet"); handleSaveNode(); }}
-                        className={`flex-1 py-1.5 rounded-lg text-xs font-medium transition-colors ${network === "mainnet"
-                                ? "bg-success/20 text-success"
-                                : "bg-secondary text-secondary-foreground hover:bg-secondary/80"
-                            }`}
-                    >
-                        Mainnet
-                    </button>
-                </div>
-            </div>
-
-            {/* Base (EVM) address */}
-            <div className="p-3 border-b border-border space-y-2">
-                <div className="flex items-center gap-2">
-                    <Wallet className="w-3.5 h-3.5 text-primary" />
-                    <span className="text-xs font-medium text-foreground">Base Wallet (EVM)</span>
-                    <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/20">for bridge</span>
-                </div>
-                {evmAccount ? (
-                    <div className="space-y-1.5">
-                        <p className="text-[10px] text-muted-foreground">Same recovery phrase, derived at <span className="font-mono">m/44'/60'/0'/0/0</span>. Use it as your Base wallet on the bridge — fund it with ETH on Base for gas.</p>
-                        <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-muted/50 border border-border">
-                            <span className="text-[10px] font-mono text-foreground flex-1 truncate">{evmAccount.address}</span>
-                            <button
-                                onClick={async () => {
-                                    await navigator.clipboard.writeText(evmAccount.address);
-                                    setEvmCopied(true);
-                                    setTimeout(() => setEvmCopied(false), 2000);
-                                }}
-                                className="shrink-0 text-muted-foreground hover:text-foreground"
-                                title="Copy Base address"
-                            >
-                                {evmCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                            </button>
-                            <a
-                                href={`https://basescan.org/address/${evmAccount.address}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="shrink-0 text-muted-foreground hover:text-foreground"
-                                title="View on BaseScan"
-                            >
-                                <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
-                        </div>
-                    </div>
-                ) : (
-                    <p className="text-[10px] text-muted-foreground">
-                        <KeyRound className="w-3 h-3 inline mr-1" />
-                        No Base account — this wallet has no recovery phrase. Create or import a seed-phrase wallet to use the bridge without MetaMask.
-                    </p>
-                )}
-            </div>
-
-            {/* Backup */}
-            <div className="p-3 border-b border-border space-y-2">
-                <div className="flex items-center gap-2">
-                    <Download className="w-3.5 h-3.5 text-primary" />
-                    <span className="text-xs font-medium text-foreground">Backup</span>
-                </div>
-
-                {wallet.mnemonic ? (
-                    <div className="space-y-2">
-                        <button
-                            onClick={() => setShowSeedPhrase(!showSeedPhrase)}
-                            className="w-full py-1.5 rounded-lg bg-secondary text-secondary-foreground text-xs font-medium hover:bg-secondary/80 transition-colors flex items-center justify-center gap-1.5"
-                        >
-                            {showSeedPhrase ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                            {showSeedPhrase ? "Hide Seed Phrase" : "View Seed Phrase"}
+                <label className="field" style={{ marginTop: 12 }}>
+                    Your own node (optional)
+                    <span className="field-row">
+                        <input className="input" placeholder="https://…" spellCheck={false} value={nodeUrl} onChange={(e) => setNodeUrl(e.target.value)} />
+                        <button type="button" className="btn secondary" disabled={nodeUrl.trim() === getCustomNodeUrl()} onClick={saveNode}>
+                            Save
                         </button>
+                    </span>
+                </label>
+                <p className="form-hint" style={{ marginTop: 6 }}>
+                    Leave empty to use RougeChain's public node for the chosen network.
+                </p>
+            </section>
 
-                        {showSeedPhrase && (
-                            <div className="space-y-2">
-                                <div className="grid grid-cols-3 gap-1">
-                                    {wallet.mnemonic.split(" ").map((word, i) => (
-                                        <div key={i} className="flex items-center gap-1 px-1.5 py-1 rounded bg-muted/50 border border-border">
-                                            <span className="text-[8px] text-muted-foreground w-3 text-right">{i + 1}.</span>
-                                            <span className="text-[10px] font-mono text-foreground">{word}</span>
-                                        </div>
-                                    ))}
-                                </div>
-                                <button
-                                    onClick={async () => {
-                                        if (wallet.mnemonic) {
-                                            await navigator.clipboard.writeText(wallet.mnemonic);
-                                            setSeedCopied(true);
-                                            setTimeout(() => setSeedCopied(false), 2000);
-                                        }
+            <section className="panel">
+                <div className="panel-head">
+                    <h2>Lock automatically</h2>
+                </div>
+                <div className="chip-row">
+                    {[1, 5, 15, 30].map((mins) => (
+                        <button key={mins} type="button" className={`chip${autoLock === mins ? " active" : ""}`} aria-pressed={autoLock === mins} onClick={() => handleAutoLock(mins)}>
+                            {mins} min
+                        </button>
+                    ))}
+                </div>
+            </section>
+
+            <section className="panel">
+                <div className="panel-head">
+                    <h2>Connected sites</h2>
+                </div>
+                {connectedSites.length === 0 ? (
+                    <p className="form-hint">None. A site must ask, and you must approve, before it can see your address or request a signature.</p>
+                ) : (
+                    <ul className="asset-rows">
+                        {connectedSites.map((origin) => (
+                            <li key={origin}>
+                                <span className="asset-name">
+                                    <strong className="mono">{origin.replace(/^https:\/\//, "")}</strong>
+                                </span>
+                                <button type="button" className="btn ghost small" onClick={() => disconnectSite(origin)} title={`Disconnect ${origin}`}>
+                                    <X size={12} aria-hidden="true" /> Disconnect
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </section>
+
+            <section className="panel">
+                <div className="panel-head">
+                    <h2>Backup</h2>
+                </div>
+                <div className="form">
+                    {wallet.mnemonic ? (
+                        <>
+                            <button type="button" className="btn secondary block" onClick={() => setShowPhrase(!showPhrase)}>
+                                {showPhrase ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+                                {showPhrase ? "Hide recovery phrase" : "Show recovery phrase"}
+                            </button>
+                            {showPhrase && (
+                                <>
+                                    <p className="notice warning">Anyone who sees these words can take everything in this wallet. Never type them into a website.</p>
+                                    <ol className="phrase-grid">
+                                        {wallet.mnemonic.split(" ").map((word, i) => (
+                                            <li key={i}>
+                                                <span>{i + 1}</span>
+                                                <code>{word}</code>
+                                            </li>
+                                        ))}
+                                    </ol>
+                                    <CopyText value={wallet.mnemonic} label="recovery phrase" display="Copy all words" />
+                                </>
+                            )}
+                        </>
+                    ) : (
+                        <p className="notice">This wallet has no recovery phrase (it was made before phrases existed). Keep an encrypted backup file instead.</p>
+                    )}
+                    {!showExport ? (
+                        <button
+                            type="button"
+                            className="btn line block"
+                            onClick={() => {
+                                setShowExport(true);
+                                setBackupError("");
+                            }}
+                        >
+                            <Download size={14} aria-hidden="true" /> Save an encrypted backup file
+                        </button>
+                    ) : (
+                        <>
+                            <label className="field">
+                                Password for the backup file (8 characters or more)
+                                <input
+                                    className="input"
+                                    type="password"
+                                    autoComplete="new-password"
+                                    value={backupPassword}
+                                    onChange={(e) => {
+                                        setBackupPassword(e.target.value);
+                                        setBackupError("");
                                     }}
-                                    className="w-full py-1.5 rounded-lg bg-muted text-muted-foreground text-[10px] font-medium hover:bg-muted/80 transition-colors flex items-center justify-center gap-1"
+                                />
+                            </label>
+                            <p className="form-hint">The file opens only with this password, here, on rougechain.io and in Qwalla. It cannot be recovered if you lose it.</p>
+                            {backupError && (
+                                <p className="form-error" role="alert">
+                                    {backupError}
+                                </p>
+                            )}
+                            <div className="actions">
+                                <button
+                                    type="button"
+                                    className="btn line"
+                                    onClick={() => {
+                                        setShowExport(false);
+                                        setBackupPassword("");
+                                        setBackupError("");
+                                    }}
                                 >
-                                    {seedCopied ? <><Check className="w-3 h-3" /> Copied!</> : <><Copy className="w-3 h-3" /> Copy Phrase</>}
+                                    Cancel
+                                </button>
+                                <button type="button" className="btn" disabled={backupBusy || backupPassword.length < 8} onClick={handleExportBackup}>
+                                    {backupBusy ? "Encrypting…" : "Save file"}
                                 </button>
                             </div>
-                        )}
-                    </div>
-                ) : (
-                    <div className="p-2 rounded-lg bg-muted/30 border border-border">
-                        <p className="text-[10px] text-muted-foreground">
-                            <KeyRound className="w-3 h-3 inline mr-1" />
-                            No seed phrase — this wallet was created before mnemonic support. Use the encrypted backup below.
-                        </p>
-                    </div>
-                )}
+                        </>
+                    )}
+                </div>
+            </section>
 
-                {!showExport ? (
-                    <button
-                        onClick={() => { setShowExport(true); setBackupError(""); }}
-                        className="w-full py-1.5 rounded-lg bg-secondary text-secondary-foreground text-xs font-medium hover:bg-secondary/80 transition-colors flex items-center justify-center gap-1.5"
-                    >
-                        <Download className="w-3 h-3" /> Export Encrypted Backup
+            <section className="panel">
+                <div className="panel-head">
+                    <h2>Base account</h2>
+                    {evmAccount && (
+                        <a className="icon-btn" href={`https://basescan.org/address/${evmAccount.address}`} target="_blank" rel="noreferrer" aria-label="View on BaseScan">
+                            <ExternalLink size={14} />
+                        </a>
+                    )}
+                </div>
+                {evmAccount ? (
+                    <>
+                        <p className="form-hint" style={{ marginBottom: 8 }}>
+                            The same recovery phrase, as an Ethereum account. Assets you bridge out of RougeChain arrive here; it needs a little ETH on Base for fees.
+                        </p>
+                        <CopyText value={evmAccount.address} label="Base address" />
+                    </>
+                ) : (
+                    <p className="form-hint">This wallet has no recovery phrase, so it has no Base account. A wallet made from a phrase can use the bridge without another wallet.</p>
+                )}
+            </section>
+
+            <a className="btn secondary block" href={network === "mainnet" ? "https://rougechain.io" : "https://testnet.rougechain.io"} target="_blank" rel="noopener noreferrer">
+                <ExternalLink size={14} aria-hidden="true" /> Open rougechain.io
+            </a>
+
+            <section className="panel">
+                <div className="panel-head">
+                    <h2>{wallets.length > 1 ? "Remove all wallets" : "Remove this wallet"}</h2>
+                </div>
+                <p className="form-hint" style={{ marginBottom: 10 }}>
+                    {wallets.length > 1 ? `Deletes all ${wallets.length} wallets from this browser.` : "Deletes the wallet from this browser."} Without a recovery phrase or a backup file a wallet
+                    cannot be brought back.
+                </p>
+                {!confirmRemove ? (
+                    <button type="button" className="btn destructive block" onClick={() => setConfirmRemove(true)}>
+                        <Trash2 size={14} aria-hidden="true" /> {wallets.length > 1 ? "Remove all wallets" : "Remove wallet"}
                     </button>
                 ) : (
-                    <div className="space-y-1.5">
-                        <p className="text-[10px] text-muted-foreground">
-                            Set a password to encrypt your <span className="font-mono">.pqcbackup</span>. You'll need it to restore — it can't be recovered. This file also imports into the RougeChain website and Qwalla.
-                        </p>
-                        <input
-                            type="password"
-                            placeholder="Backup password (min 8 chars)"
-                            value={backupPassword}
-                            onChange={e => { setBackupPassword(e.target.value); setBackupError(""); }}
-                            className="w-full px-3 py-1.5 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                        />
-                        {backupError && <p className="text-[10px] text-destructive">{backupError}</p>}
-                        <div className="flex gap-2">
-                            <button
-                                onClick={() => { setShowExport(false); setBackupPassword(""); setBackupError(""); }}
-                                className="flex-1 py-1.5 rounded-lg bg-muted text-muted-foreground text-xs font-medium hover:bg-muted/80 transition-colors"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                onClick={handleExportBackup}
-                                disabled={backupBusy || backupPassword.length < 8}
-                                className="flex-1 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-50 flex items-center justify-center gap-1.5"
-                            >
-                                <Download className="w-3 h-3" /> {backupBusy ? "Encrypting…" : "Download"}
-                            </button>
-                        </div>
+                    <div className="actions">
+                        <button type="button" className="btn line" onClick={() => setConfirmRemove(false)}>
+                            Keep it
+                        </button>
+                        <button
+                            type="button"
+                            className="btn destructive"
+                            onClick={() => {
+                                clearUnifiedWallet();
+                                onDisconnect();
+                            }}
+                        >
+                            Yes, remove
+                        </button>
                     </div>
                 )}
-            </div>
-
-            {/* Open Web App */}
-            <div className="p-3 border-b border-border">
-                <a
-                    href="https://rougechain.io"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full py-1.5 rounded-lg bg-secondary text-secondary-foreground text-xs font-medium hover:bg-secondary/80 transition-colors flex items-center justify-center gap-1.5"
-                >
-                    <ExternalLink className="w-3 h-3" /> Open Full Web App
-                </a>
-            </div>
-
-            {/* Disconnect */}
-            <div className="p-3">
-                <button
-                    onClick={handleDisconnect}
-                    className="w-full py-2 rounded-lg bg-destructive/20 text-destructive text-xs font-medium hover:bg-destructive/30 transition-colors flex items-center justify-center gap-1.5"
-                >
-                    <LogOut className="w-3.5 h-3.5" /> Disconnect Wallet
-                </button>
-            </div>
+            </section>
         </div>
     );
 }

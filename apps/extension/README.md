@@ -22,6 +22,20 @@ Quantum-safe cryptocurrency wallet & encrypted messenger browser extension for R
 
 ## Release notes
 
+### 1.10.0
+
+- **New design.** Every screen (wallet, tokens, NFTs, chat, mail, settings, first run and the
+  approval window) now matches rougechain.io.
+- **Shielded payments.** The wallet tab has a Shield button. It opens a full browser tab where you
+  can shield XRGE, send it privately and unshield it, on mainnet and testnet. The shielded pool is
+  new and has not had an external audit; the pool is capped at 1,000,000 XRGE.
+- **Restored wallets wait before spending shielded funds.** A wallet created in this extension can
+  spend at once. A wallet restored from a recovery phrase or backup first waits a number of blocks,
+  shown on the Shield page, because another copy of the phrase may hold newer payments.
+- **Fewer browser dialogs.** Burning an NFT, deleting a chat and deleting mail for good now ask in
+  the page.
+- **Mail.** A single mail shows its attachment; before, only threads did.
+
 ### 1.9.0
 
 - **Signatures now commit to the network.** Everything the wallet signs for a RougeChain node —

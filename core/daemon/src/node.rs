@@ -1067,6 +1067,9 @@ pub struct L1Node {
     keys: Arc<Mutex<PQKeypair>>,
     mempool: Arc<Mutex<HashMap<String, TxV1>>>,
     verified_tx_ids: Arc<Mutex<HashSet<String>>>,
+    /// Highest nonce handed to a transaction of each sender by `reserve_next_nonce` (node-local,
+    /// in memory). See there.
+    reserved_nonces: Arc<Mutex<HashMap<String, u64>>>,
     /// R1 derived-state health: set when a relayer-facing bridge payout record could NOT be
     /// persisted for an ACCEPTED block. Chain validity is unaffected (the record is derived
     /// data, rebuildable from accepted history); the bridge is fail-closed until rebuilt.
@@ -1226,6 +1229,7 @@ impl L1Node {
             keys: Arc::new(Mutex::new(keys)),
             mempool: Arc::new(Mutex::new(HashMap::new())),
             verified_tx_ids: Arc::new(Mutex::new(HashSet::new())),
+            reserved_nonces: Arc::new(Mutex::new(HashMap::new())),
             bridge_store_degraded: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             bridge_store_failed_ids: Arc::new(Mutex::new(Vec::new())),
             balances: Arc::new(Mutex::new(HashMap::new())),
@@ -2166,15 +2170,30 @@ impl L1Node {
                     }),
                 },
                 "create_pool" | "add_liquidity" | "remove_liquidity" | "swap"
-                | "place_limit_order" | "cancel_limit_order" => TxLog {
-                    event_type: tx.tx_type.clone(),
-                    data: serde_json::json!({
-                        "pool_id": tx.payload.pool_id,
-                        "token_a": tx.payload.token_a_symbol,
-                        "token_b": tx.payload.token_b_symbol,
-                        "order_id": tx.payload.limit_order_id,
-                    }),
-                },
+                | "place_limit_order" | "cancel_limit_order" => {
+                    // add_liquidity / remove_liquidity name only the pool; take its two tokens
+                    // from the pool so the event says what was moved. Receipts are a node-local
+                    // index (not part of any root), so this changes no consensus value.
+                    let (mut token_a, mut token_b) =
+                        (tx.payload.token_a_symbol.clone(), tx.payload.token_b_symbol.clone());
+                    if token_a.is_none() || token_b.is_none() {
+                        let pool = tx.payload.pool_id.as_deref()
+                            .and_then(|id| self.pool_store.get_pool(id).ok().flatten());
+                        if let Some(pool) = pool {
+                            token_a.get_or_insert(pool.token_a);
+                            token_b.get_or_insert(pool.token_b);
+                        }
+                    }
+                    TxLog {
+                        event_type: tx.tx_type.clone(),
+                        data: serde_json::json!({
+                            "pool_id": tx.payload.pool_id,
+                            "token_a": token_a,
+                            "token_b": token_b,
+                            "order_id": tx.payload.limit_order_id,
+                        }),
+                    }
+                }
                 "stake" | "unstake" => TxLog {
                     event_type: tx.tx_type.clone(),
                     data: serde_json::json!({
@@ -2890,24 +2909,30 @@ impl L1Node {
     }
 
     /// Add a transaction to mempool (used for P2P broadcast — verifies signature)
-    pub fn add_tx_to_mempool(&self, tx: TxV1) -> Result<(), String> {
+    /// Whether `tx` carries a valid signature for a block at `height`: none for a signer-less
+    /// SHIELD_V2 type, the network-bound rule from CHAIN_ID_BINDING, otherwise the signature
+    /// over the signed payload (wallet-signed transactions) or over the V1 encoding.
+    fn tx_signature_valid(&self, tx: &TxV1, height: u64) -> bool {
         use quantum_vault_crypto::pqc_verify;
         use quantum_vault_types::encode_tx_for_signing;
+        if shield_v2::skips_account_signature(tx, height) {
+            true
+        } else if crate::chain_binding::chain_id_binding_active(height) {
+            crate::chain_binding::signature_valid_chain_bound(tx, &self.opts.chain.chain_id, &effective_bridge_authority(&self.opts.bridge_authority_keys, &self.opts.chain.chain_id))
+        } else if let Some(ref sp) = tx.signed_payload {
+            pqc_verify(&tx.from_pub_key, sp.as_bytes(), &tx.sig).ok() == Some(true)
+        } else {
+            pqc_verify(&tx.from_pub_key, &encode_tx_for_signing(tx), &tx.sig).ok() == Some(true)
+        }
+    }
+
+    pub fn add_tx_to_mempool(&self, tx: TxV1) -> Result<(), String> {
 
         // SECURITY: Verify the ML-DSA-65 signature before accepting P2P broadcast txs
         // (SHIELD_V2: from activation a signer-less V2 type has none; the rule in
         // insert_tx_to_mempool checks its shape)
         let next_height = self.store.get_tip().map(|t| t.height + 1).unwrap_or(1);
-        let sig_valid = if shield_v2::skips_account_signature(&tx, next_height) {
-            true
-        } else if crate::chain_binding::chain_id_binding_active(next_height) {
-            crate::chain_binding::signature_valid_chain_bound(&tx, &self.opts.chain.chain_id, &effective_bridge_authority(&self.opts.bridge_authority_keys, &self.opts.chain.chain_id))
-        } else if let Some(ref sp) = tx.signed_payload {
-            pqc_verify(&tx.from_pub_key, sp.as_bytes(), &tx.sig).ok() == Some(true)
-        } else {
-            let bytes = encode_tx_for_signing(&tx);
-            pqc_verify(&tx.from_pub_key, &bytes, &tx.sig).ok() == Some(true)
-        };
+        let sig_valid = self.tx_signature_valid(&tx, next_height);
         if !sig_valid {
             return Err("P2P tx rejected: invalid signature".to_string());
         }
@@ -4193,6 +4218,7 @@ impl L1Node {
         }
         let tx_entries: Vec<(String, TxV1)> = mempool.drain().collect();
         drop(mempool);
+        let all_drained_ids: Vec<String> = tx_entries.iter().map(|(id, _)| id.clone()).collect();
         let producing_height = self.store.get_tip().map(|t| t.height + 1).unwrap_or(1);
         // SHIELD_V2: the signer-less exemption, from activation only (once, outside the workers)
         let v2_signerless_exempt = shield_v2_active(producing_height);
@@ -4216,12 +4242,16 @@ impl L1Node {
                     if verified_set.contains(id) {
                         return true;
                     }
-                    let bytes = encode_tx_for_signing(tx);
-                    pqc_verify(&tx.from_pub_key, &bytes, &tx.sig).ok() == Some(true)
+                    // Same rule as admission (a wallet-signed transaction is signed over its
+                    // signed payload, not over the V1 encoding).
+                    self.tx_signature_valid(tx, producing_height)
                 })
                 .collect()
         };
-        verified_set.clear();
+        // Forget the marks of the transactions taken for this block ONLY. Clearing the whole set
+        // also forgot a transaction admitted since the drain above; it then failed the check at
+        // the next block and was dropped although the node had accepted it.
+        for id in all_drained_ids.iter() { verified_set.remove(id); }
         drop(verified_set);
         // C1: never include a tx the chain already accepted (replay), whatever its nonce says.
         // GAME_READY: never include a contract tx the next block's rule would reject.
@@ -4662,6 +4692,31 @@ impl L1Node {
     /// Get the next nonce to use for a new tx from this account
     pub fn get_next_nonce(&self, pubkey: &str) -> u64 {
         self.get_account_nonce(pubkey) + 1
+    }
+
+    /// The nonce for a transaction this node is about to build for `pubkey` (the signed-payload
+    /// routes, where the node — not the signer — fills in `TxV1::nonce`).
+    ///
+    /// `get_next_nonce` reads the committed nonce only, so two submissions between two blocks got
+    /// the same value, and one made while a block was being produced got a value that block then
+    /// made stale: the first was refused with "Invalid nonce: must be > N, got N". Here every call
+    /// returns a value above the committed nonce, above every queued transaction of the sender and
+    /// above every value returned before, under one lock. Node-local: no block rule reads it (a
+    /// block's nonces only have to be the ones its transactions carry), and gaps are allowed.
+    pub fn reserve_next_nonce(&self, pubkey: &str) -> u64 {
+        let committed = self.get_account_nonce(pubkey);
+        let pending = self.mempool.lock().ok()
+            .and_then(|m| m.values().filter(|t| t.from_pub_key == pubkey).map(|t| t.nonce).max())
+            .unwrap_or(0);
+        let Ok(mut reserved) = self.reserved_nonces.lock() else { return committed.max(pending) + 1 };
+        // Bounded: forget senders whose reservation the chain has caught up with.
+        if reserved.len() > 50_000 {
+            let stale: Vec<String> = reserved.iter().filter(|(k, v)| **v <= self.get_account_nonce(k)).map(|(k, _)| k.clone()).collect();
+            for k in stale { reserved.remove(&k); }
+        }
+        let next = committed.max(pending).max(reserved.get(pubkey).copied().unwrap_or(0)) + 1;
+        reserved.insert(pubkey.to_string(), next);
+        next
     }
 
     /// Auto-migrate: detect and clear stale timestamp-based nonces.
@@ -12819,6 +12874,63 @@ mod tx_uniqueness_tests {
         assert_eq!((node.tx_included_at(&h1), node.tx_included_at(&h2)), (Some(1), Some(2)));
         assert_eq!(node.tip_height().unwrap(), 2);
     }
+
+    /// A wallet-signed transfer (signed over its payload) as the API routes build it.
+    fn wallet_transfer(node: &L1Node, user: &PQKeypair, to: &str, n: u64) -> TxV1 {
+        let payload = serde_json::json!({"from": user.public_key_hex, "to": to, "amount": 1, "fee": 1, "token": "XRGE", "timestamp": 1_790_000_000_000i64 + n as i64, "nonce": format!("{n:032x}")});
+        let sp = serde_json::to_string(&payload).unwrap();
+        let sig = pqc_sign(&user.secret_key_hex, sp.as_bytes()).unwrap();
+        crate::v2_binding::build_v2_tx("transfer", user.public_key_hex.clone(), node.reserve_next_nonce(&user.public_key_hex), &payload, sig, sp).unwrap()
+    }
+
+    #[test]
+    fn reserved_nonces_never_repeat_and_stay_above_the_chain() {
+        let (_d, node, _p, user, other) = setup(None);
+        // Many submissions between two blocks: every one gets its own nonce.
+        let txs: Vec<TxV1> = (0..5).map(|n| wallet_transfer(&node, &user, &other.public_key_hex, n)).collect();
+        assert_eq!(txs.iter().map(|t| t.nonce).collect::<Vec<_>>(), vec![1, 2, 3, 4, 5]);
+        for t in &txs[..3] { node.add_tx_to_mempool_verified(t.clone()).unwrap(); }
+        let block = node.mine_pending().unwrap().expect("a block");
+        assert_eq!(block.txs.len(), 3);
+        // The two built while that block was being produced are still admitted after it: with
+        // "committed + 1" they carried a nonce the block had just used and were refused.
+        for t in &txs[3..] { node.add_tx_to_mempool_verified(t.clone()).expect("not stale"); }
+        // A new one is above everything handed out, whatever order the block stored.
+        assert_eq!(node.reserve_next_nonce(&user.public_key_hex), 6);
+        assert_eq!(node.mine_pending().unwrap().expect("second block").txs.len(), 2);
+        // Another sender starts from its own committed nonce.
+        assert_eq!(node.reserve_next_nonce(&other.public_key_hex), 1);
+    }
+
+    #[test]
+    fn producer_keeps_an_accepted_wallet_transaction_whose_mark_was_lost() {
+        let (_d, node, _p, user, other) = setup(None);
+        let t = wallet_transfer(&node, &user, &other.public_key_hex, 0);
+        node.add_tx_to_mempool_verified(t.clone()).unwrap();
+        // The mark that says "signature already checked" is gone (before the fix: cleared by a
+        // block produced between this transaction's admission and its own block).
+        node.verified_tx_ids.lock().unwrap().clear();
+        let block = node.mine_pending().unwrap().expect("the transfer is still produced");
+        assert_eq!(block.txs.len(), 1);
+        // ...and a transaction with a bad signature is still left out.
+        let mut bad = wallet_transfer(&node, &user, &other.public_key_hex, 1);
+        bad.sig = t.sig.clone();
+        node.mempool.lock().unwrap().insert(compute_single_tx_hash(&bad), bad);
+        assert!(node.mine_pending().unwrap().is_none());
+    }
+
+    #[test]
+    fn producing_a_block_keeps_the_marks_of_transactions_it_did_not_take() {
+        let (_d, node, _p, user, other) = setup(None);
+        let (a, b) = (wallet_transfer(&node, &user, &other.public_key_hex, 0), wallet_transfer(&node, &user, &other.public_key_hex, 1));
+        node.add_tx_to_mempool_verified(a).unwrap();
+        // b is admitted after the producer drained the mempool: its mark is in the set, it is not
+        // among the drained transactions.
+        let b_id = bytes_to_hex(&sha256(&quantum_vault_types::encode_tx_v1(&b)));
+        node.verified_tx_ids.lock().unwrap().insert(b_id.clone());
+        node.mine_pending().unwrap().expect("block with a");
+        assert!(node.verified_tx_ids.lock().unwrap().contains(&b_id), "b's mark survives the block");
+    }
 }
 
 /// V2 signed-payload binding: the executable fields of a signed-payload transaction are a
@@ -18619,6 +18731,11 @@ mod amm_producer_guard_tests {
         let good = n.add(1_000, 1);
         n.queue(&good);
         assert_eq!(hashes(&n.produce()), vec![h(&good)], "a well-formed add is produced");
+        // The transaction names only the pool; its event log names the pool's two tokens.
+        let pool = n.x.pool_store.get_pool(&pool_id()).unwrap().unwrap();
+        let log = &n.x.get_receipt(&h(&good)).unwrap().expect("receipt").logs[0];
+        assert_eq!(log.event_type, "add_liquidity");
+        assert_eq!((log.data["token_a"].as_str(), log.data["token_b"].as_str()), (Some(pool.token_a.as_str()), Some(pool.token_b.as_str())));
     }
 
     /// Mempool admission — the path every `/api/v2` AMM handler, the batch route and P2P relay take

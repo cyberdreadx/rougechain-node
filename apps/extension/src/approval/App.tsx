@@ -40,9 +40,9 @@ function formatXrge(n: number): string {
 
 function Row({ label, children, title }: { label: string; children: ReactNode; title?: string }) {
     return (
-        <div className="flex justify-between gap-3 text-sm" title={title}>
-            <span className="text-muted-foreground shrink-0">{label}</span>
-            <span className="text-right min-w-0 break-all">{children}</span>
+        <div className="ap-row" title={title}>
+            <span className="ap-label">{label}</span>
+            <span className="ap-value">{children}</span>
         </div>
     );
 }
@@ -51,56 +51,56 @@ function Row({ label, children, title }: { label: string; children: ReactNode; t
 function ContractTxView({ details, sending }: { details: ContractTxDetails; sending: boolean }) {
     if (details.kind === "contract_call") {
         return (
-            <div className="space-y-3">
-                <div className="flex items-center gap-2 text-amber-400 text-sm justify-center">
-                    <Code2 className="w-4 h-4" />
+            <div className="ap-stack">
+                <div className="ap-line ap-center ap-warn-text">
+                    <Code2 className="ap-ico" />
                     <span>{sending ? "Call a smart contract" : "Sign a smart contract call"}</span>
                 </div>
                 {details.attach && (
-                    <div className="rounded-xl border-2 border-amber-500/60 bg-amber-500/10 p-4 text-center space-y-1">
-                        <p className="text-base font-bold text-amber-300 break-all">
+                    <div className="ap-alert warn ap-center">
+                        <p className="ap-pay">
                             Pays {details.attach.display} {details.attach.symbol} to the contract
                         </p>
-                        <p className="text-xs text-amber-200/80">(only if the call succeeds)</p>
+                        <p className="ap-alert-body">(only if the call succeeds)</p>
                         {details.attach.symbol !== "XRGE" && (
-                            <p className="text-[10px] text-muted-foreground">Raw token units, as signed.</p>
+                            <p className="form-hint">Raw token units, as signed.</p>
                         )}
                     </div>
                 )}
-                <div className="rounded-xl border border-border bg-card/30 p-4 space-y-2.5">
+                <div className="ap-box">
                     <Row label="Contract" title={details.contractAddr}>
-                        <span className="font-mono text-xs">{shortAddr(details.contractAddr)}</span>
+                        <span className="mono ap-small">{shortAddr(details.contractAddr)}</span>
                     </Row>
-                    <Row label="Method"><span className="font-mono text-xs font-semibold">{details.method}</span></Row>
+                    <Row label="Method"><span className="mono ap-small ap-strong">{details.method}</span></Row>
                     <Row label="Gas limit">
-                        <span className="font-mono text-xs">{details.gasLimit.toLocaleString()}</span>
-                        {details.gasLimitDefaulted && <span className="block text-[10px] text-amber-400">not set: node default</span>}
+                        <span className="mono ap-small">{details.gasLimit.toLocaleString()}</span>
+                        {details.gasLimitDefaulted && <span className="ap-sub ap-warn-text">not set: node default</span>}
                     </Row>
-                    <Row label="Max fee"><span className="font-semibold">{formatXrge(details.maxFeeXrge)} XRGE</span></Row>
+                    <Row label="Max fee"><span className="ap-strong">{formatXrge(details.maxFeeXrge)} XRGE</span></Row>
                     {details.attach && (
                         <Row label="Payment">
-                            <span className="font-semibold">{details.attach.display} {details.attach.symbol}</span>
+                            <span className="ap-strong">{details.attach.display} {details.attach.symbol}</span>
                         </Row>
                     )}
                     {details.attach?.symbol === "XRGE" && (
                         <Row label="Max total cost">
-                            <span className="font-semibold">{details.maxTotalXrge} XRGE</span>
-                            <span className="block text-[10px] text-muted-foreground">gas fee + payment</span>
+                            <span className="ap-strong">{details.maxTotalXrge} XRGE</span>
+                            <span className="ap-sub">gas fee + payment</span>
                         </Row>
                     )}
                 </div>
-                <div className="space-y-1">
-                    <p className="text-xs text-muted-foreground">
+                <div className="ap-stack tight">
+                    <p className="form-hint">
                         Arguments ({details.argsBytes.toLocaleString()} bytes)
                     </p>
-                    <div className="rounded-xl border border-border bg-card/30 p-3 max-h-[160px] overflow-auto">
-                        <pre className="text-xs font-mono text-foreground whitespace-pre-wrap break-all">{details.argsPretty}</pre>
+                    <div className="ap-box ap-scroll ap-h160">
+                        <pre className="ap-pre">{details.argsPretty}</pre>
                         {details.argsTruncated && (
-                            <p className="mt-1 text-[10px] text-amber-400">Truncated for display. The full arguments are signed.</p>
+                            <p className="form-hint ap-warn-text">Truncated for display. The full arguments are signed.</p>
                         )}
                     </div>
                 </div>
-                <p className="text-[11px] text-muted-foreground text-center">
+                <p className="form-hint ap-center">
                     The fee is gas limit × 0.000001 XRGE, charged up front. The contract sees this wallet as the caller.
                     {details.attach && " If the call fails, the payment stays with you but the fee is still charged."}
                 </p>
@@ -108,22 +108,22 @@ function ContractTxView({ details, sending }: { details: ContractTxDetails; send
         );
     }
     return (
-        <div className="space-y-3">
-            <div className="flex items-center gap-2 text-red-400 text-sm justify-center">
-                <Upload className="w-4 h-4" />
+        <div className="ap-stack">
+            <div className="ap-line ap-center ap-danger-text">
+                <Upload className="ap-ico" />
                 <span>{sending ? "Deploy a smart contract" : "Sign a smart contract deployment"}</span>
             </div>
-            <div className="rounded-xl border border-border bg-card/30 p-4 space-y-2.5">
-                <Row label="WASM size"><span className="font-mono text-xs">{details.wasmSize.toLocaleString()} bytes</span></Row>
+            <div className="ap-box">
+                <Row label="WASM size"><span className="mono ap-small">{details.wasmSize.toLocaleString()} bytes</span></Row>
                 <Row label="Address" title={details.predictedAddress}>
-                    <span className="font-mono text-xs">{details.predictedAddress}</span>
+                    <span className="mono ap-small">{details.predictedAddress}</span>
                 </Row>
                 <Row label="Code hash" title={details.codeHash}>
-                    <span className="font-mono text-xs">{shortAddr(details.codeHash)}</span>
+                    <span className="mono ap-small">{shortAddr(details.codeHash)}</span>
                 </Row>
-                <Row label="Fee"><span className="font-semibold">{formatXrge(details.feeXrge)} XRGE</span></Row>
+                <Row label="Fee"><span className="ap-strong">{formatXrge(details.feeXrge)} XRGE</span></Row>
             </div>
-            <p className="text-[11px] text-muted-foreground text-center">
+            <p className="form-hint ap-center">
                 The contract is installed at this address once the transaction is mined. You are its deployer.
             </p>
         </div>
@@ -133,25 +133,25 @@ function ContractTxView({ details, sending }: { details: ContractTxDetails; send
 /** Which network this signature is valid on (the payload's `chainId`), or a warning if none. */
 function NetworkBanner({ network }: { network?: NetworkReview }) {
     if (!network) {
-        return <p className="text-xs text-red-400 text-center">Network information is missing. Deny this request.</p>;
+        return <p className="form-error ap-center">Network information is missing. Deny this request.</p>;
     }
     if (network.missing) {
         return (
-            <div className="rounded-xl border-2 border-amber-500/60 bg-amber-500/10 p-3 space-y-1">
-                <div className="flex items-center gap-2 text-amber-300 text-sm font-semibold">
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
+            <div className="ap-alert warn">
+                <div className="ap-alert-title ap-line">
+                    <AlertTriangle className="ap-ico" />
                     <span>No network specified</span>
                 </div>
-                <p className="text-[11px] text-amber-200/90">{MISSING_CHAIN_ID_WARNING}</p>
-                <p className="text-[11px] text-muted-foreground">Wallet network: {network.selectedName}</p>
+                <p className="ap-alert-body">{MISSING_CHAIN_ID_WARNING}</p>
+                <p className="form-hint">Wallet network: {network.selectedName}</p>
             </div>
         );
     }
     return (
-        <div className="rounded-xl border border-border bg-card/30 px-4 py-2.5">
+        <div className="ap-box">
             <Row label="Network" title={network.chainId ?? undefined}>
-                <span className="font-semibold">{network.name}</span>
-                <span className="block text-[10px] font-mono text-muted-foreground">{network.chainId}</span>
+                <span className="ap-strong">{network.name}</span>
+                <span className="ap-sub mono">{network.chainId}</span>
             </Row>
         </div>
     );
@@ -201,8 +201,8 @@ export default function ApprovalApp() {
 
     if (!request) {
         return (
-            <div className="flex items-center justify-center h-screen bg-background">
-                <div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+            <div className="splash ap-loading">
+                <div className="ap-spinner" />
             </div>
         );
     }
@@ -225,30 +225,25 @@ export default function ApprovalApp() {
     const p = request.payload || {};
 
     return (
-        <div className="flex flex-col h-screen bg-background text-foreground">
+        <div className="ap-shell">
             {/* Header */}
-            <div className="flex items-center gap-2.5 px-4 py-3 border-b border-border bg-card/60">
-                <div className="logo-ring w-7 h-7">
-                    <img src="/xrge-logo.webp" alt="XRGE" />
+            <header className="topbar">
+                <div className="wordmark">
+                    <img src="/xrge-logo.webp" alt="" />
+                    <span>RougeChain</span>
                 </div>
-                <span className="text-sm font-bold text-gradient-quantum tracking-tight">RougeChain</span>
-            </div>
+            </header>
 
             {/* Content */}
-            <div className="flex-1 overflow-auto px-5 py-5 space-y-5">
+            <div className="ap-body">
                 {/* Icon + Type */}
-                <div className="flex flex-col items-center text-center space-y-3">
-                    <div className={`w-14 h-14 rounded-2xl flex items-center justify-center ${isConnect
-                        ? "bg-blue-500/10 text-blue-400"
-                        : isSign
-                            ? "bg-amber-500/10 text-amber-400"
-                            : "bg-red-500/10 text-red-400"
-                        }`}>
-                        {isConnect && <Link2 className="w-7 h-7" />}
-                        {isSign && <FileSignature className="w-7 h-7" />}
-                        {isSend && <Send className="w-7 h-7" />}
+                <div className="ap-hero">
+                    <div className={`ap-icon ${isConnect ? "connect" : isSign ? "sign" : "send"}`}>
+                        {isConnect && <Link2 className="ap-ico-lg" />}
+                        {isSign && <FileSignature className="ap-ico-lg" />}
+                        {isSend && <Send className="ap-ico-lg" />}
                     </div>
-                    <h2 className="text-lg font-semibold">
+                    <h2 className="ap-title">
                         {isConnect && "Connection Request"}
                         {isSign && (kind === "sign-message"
                             ? (messageReview?.signIn ? "Sign-In Request" : "Message Signature")
@@ -256,24 +251,24 @@ export default function ApprovalApp() {
                         {isSend && (request.details ? "Contract Transaction" : "Transaction Request")}
                     </h2>
                     {evm && (
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/20">
+                        <span className="ap-pill">
                             {String(p.chain || "Base")} · EVM
                         </span>
                     )}
                 </div>
 
                 {/* Origin */}
-                <div className="flex items-center gap-3 rounded-xl border border-border bg-card/40 px-4 py-3">
+                <div className="ap-origin">
                     {request.favicon ? (
-                        <img src={request.favicon} alt="" className="w-8 h-8 rounded-lg" />
+                        <img src={request.favicon} alt="" className="ap-favicon" />
                     ) : (
-                        <div className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center text-xs font-bold text-muted-foreground">
+                        <div className="ap-favicon">
                             {domain.charAt(0).toUpperCase()}
                         </div>
                     )}
                     <div>
-                        <p className="text-sm font-medium">{domain}</p>
-                        <p className="text-xs text-muted-foreground truncate max-w-[240px]">{request.origin}</p>
+                        <p className="ap-strong">{domain}</p>
+                        <p className="form-hint ap-trunc">{request.origin}</p>
                     </div>
                 </div>
 
@@ -284,18 +279,18 @@ export default function ApprovalApp() {
 
                 {/* Type-specific content */}
                 {request.type === "connect" && (
-                    <div className="space-y-3">
-                        <p className="text-sm text-muted-foreground text-center">
+                    <div className="ap-stack">
+                        <p className="ap-lead">
                             This site wants to connect to your RougeChain wallet.
                         </p>
-                        <div className="rounded-xl border border-border bg-card/30 p-4 space-y-2">
-                            <p className="text-xs text-muted-foreground font-medium uppercase tracking-wider">This will allow the site to:</p>
-                            <div className="flex items-center gap-2 text-sm">
-                                <Shield className="w-4 h-4 text-green-400 shrink-0" />
+                        <div className="ap-box">
+                            <p className="ap-caps">This will allow the site to:</p>
+                            <div className="ap-line">
+                                <Shield className="ap-ico ap-ok" />
                                 <span>View your public key</span>
                             </div>
-                            <div className="flex items-center gap-2 text-sm">
-                                <Shield className="w-4 h-4 text-green-400 shrink-0" />
+                            <div className="ap-line">
+                                <Shield className="ap-ico ap-ok" />
                                 <span>Check your balance</span>
                             </div>
                         </div>
@@ -309,16 +304,16 @@ export default function ApprovalApp() {
                 {kind === "sign-message" && (
                     messageReview
                         ? <SignMessageView review={messageReview} />
-                        : <p className="text-sm text-red-400 text-center">The message could not be loaded. Deny this request.</p>
+                        : <p className="form-error ap-center">The message could not be loaded. Deny this request.</p>
                 )}
 
                 {request.type === "sign" && !request.details && (
-                    <div className="space-y-3">
-                        <p className="text-sm text-muted-foreground text-center">
+                    <div className="ap-stack">
+                        <p className="ap-lead">
                             This site is requesting your signature on the following data:
                         </p>
-                        <div className="rounded-xl border border-border bg-card/30 p-3 max-h-[180px] overflow-auto">
-                            <pre className="text-xs font-mono text-muted-foreground whitespace-pre-wrap break-all">
+                        <div className="ap-box ap-scroll ap-h180">
+                            <pre className="ap-pre muted">
                                 {request.payload ? JSON.stringify(request.payload, null, 2) : "No data"}
                             </pre>
                         </div>
@@ -326,37 +321,37 @@ export default function ApprovalApp() {
                 )}
 
                 {request.type === "send" && !request.details && (
-                    <div className="space-y-3">
-                        <div className="flex items-center gap-2 text-amber-400 text-sm justify-center">
-                            <AlertTriangle className="w-4 h-4" />
+                    <div className="ap-stack">
+                        <div className="ap-line ap-center ap-warn-text">
+                            <AlertTriangle className="ap-ico" />
                             <span>This will submit a transaction to RougeChain</span>
                         </div>
                         {request.payload && (
-                            <div className="rounded-xl border border-border bg-card/30 p-4 space-y-2.5">
+                            <div className="ap-box">
                                 {!!request.payload.to && (
-                                    <div className="flex justify-between text-sm">
-                                        <span className="text-muted-foreground">To</span>
-                                        <span className="font-mono text-xs truncate max-w-[180px]">{String(request.payload.to).slice(0, 20)}...</span>
+                                    <div className="ap-row">
+                                        <span className="muted">To</span>
+                                        <span className="mono ap-small ap-trunc">{String(request.payload.to).slice(0, 20)}…</span>
                                     </div>
                                 )}
                                 {request.payload.amount !== undefined && (
-                                    <div className="flex justify-between text-sm">
-                                        <span className="text-muted-foreground">Amount</span>
-                                        <span className="font-semibold">{String(request.payload.amount)} {String(request.payload.token || "XRGE")}</span>
+                                    <div className="ap-row">
+                                        <span className="muted">Amount</span>
+                                        <span className="ap-strong">{String(request.payload.amount)} {String(request.payload.token || "XRGE")}</span>
                                     </div>
                                 )}
                                 {!!request.payload.type && (
-                                    <div className="flex justify-between text-sm">
-                                        <span className="text-muted-foreground">Type</span>
-                                        <span className="capitalize">{String(request.payload.type)}</span>
+                                    <div className="ap-row">
+                                        <span className="muted">Type</span>
+                                        <span className="ap-cap">{String(request.payload.type)}</span>
                                     </div>
                                 )}
                             </div>
                         )}
                         {request.payload && (
-                            <details className="text-xs">
-                                <summary className="text-muted-foreground cursor-pointer hover:text-foreground">View raw data</summary>
-                                <pre className="mt-2 rounded-lg border border-border bg-card/30 p-2 font-mono text-muted-foreground whitespace-pre-wrap break-all max-h-[120px] overflow-auto">
+                            <details className="ap-details">
+                                <summary className="ap-summary">View raw data</summary>
+                                <pre className="ap-box ap-pre muted ap-scroll ap-h120">
                                     {JSON.stringify(request.payload, null, 2)}
                                 </pre>
                             </details>
@@ -365,15 +360,15 @@ export default function ApprovalApp() {
                 )}
                 {/* EVM: connect */}
                 {kind === "evm-connect" && (
-                    <div className="space-y-3">
-                        <p className="text-sm text-muted-foreground text-center">
-                            This site wants to connect to your <span className="text-foreground font-medium">Base</span> account.
+                    <div className="ap-stack">
+                        <p className="ap-lead">
+                            This site wants to connect to your <span className="ap-strong">Base</span> account.
                         </p>
-                        <div className="rounded-xl border border-border bg-card/30 p-4 space-y-1">
-                            <p className="text-xs text-muted-foreground uppercase tracking-wider">Base address</p>
-                            <p className="font-mono text-xs break-all">{String(p.address || "")}</p>
+                        <div className="ap-box">
+                            <p className="ap-caps">Base address</p>
+                            <p className="mono ap-small ap-break">{String(p.address || "")}</p>
                         </div>
-                        <p className="text-[11px] text-muted-foreground text-center">
+                        <p className="form-hint ap-center">
                             It will be able to request transactions and signatures, which you approve here each time.
                         </p>
                     </div>
@@ -381,65 +376,62 @@ export default function ApprovalApp() {
 
                 {/* EVM: personal_sign */}
                 {kind === "evm-personal-sign" && (
-                    <div className="space-y-3">
-                        <p className="text-sm text-muted-foreground text-center">This site is requesting a signature from your Base account:</p>
-                        <div className="rounded-xl border border-border bg-card/30 p-3 max-h-[180px] overflow-auto">
-                            <pre className="text-xs font-mono text-foreground whitespace-pre-wrap break-all">{String(p.message ?? "")}</pre>
+                    <div className="ap-stack">
+                        <p className="ap-lead">This site is requesting a signature from your Base account:</p>
+                        <div className="ap-box ap-scroll ap-h180">
+                            <pre className="ap-pre">{String(p.message ?? "")}</pre>
                         </div>
-                        <p className="text-[11px] text-muted-foreground font-mono break-all">Signer: {String(p.address || "")}</p>
+                        <p className="form-hint mono ap-break">Signer: {String(p.address || "")}</p>
                     </div>
                 )}
 
                 {/* EVM: send transaction */}
                 {kind === "evm-send" && (
-                    <div className="space-y-3">
-                        <div className="flex items-center gap-2 text-red-400 text-sm justify-center">
-                            <AlertTriangle className="w-4 h-4" />
+                    <div className="ap-stack">
+                        <div className="ap-line ap-center ap-danger-text">
+                            <AlertTriangle className="ap-ico" />
                             <span>This submits a transaction on {String(p.chain || "Base")}</span>
                         </div>
-                        <div className="rounded-xl border border-border bg-card/30 p-4 space-y-2.5">
-                            <div className="flex justify-between text-sm">
-                                <span className="text-muted-foreground">To</span>
-                                <span className="font-mono text-xs truncate max-w-[190px]">{String(p.to || "")}</span>
+                        <div className="ap-box">
+                            <div className="ap-row">
+                                <span className="muted">To</span>
+                                <span className="mono ap-small ap-trunc">{String(p.to || "")}</span>
                             </div>
-                            <div className="flex justify-between text-sm">
-                                <span className="text-muted-foreground">Value</span>
-                                <span className="font-semibold">{String(p.valueEth ?? "0")} ETH</span>
+                            <div className="ap-row">
+                                <span className="muted">Value</span>
+                                <span className="ap-strong">{String(p.valueEth ?? "0")} ETH</span>
                             </div>
                             {!!p.hasData && (
-                                <div className="flex justify-between text-sm">
-                                    <span className="text-muted-foreground">Contract call</span>
-                                    <span className="text-amber-400">Yes (has data)</span>
+                                <div className="ap-row">
+                                    <span className="muted">Contract call</span>
+                                    <span className="ap-warn-text">Yes (has data)</span>
                                 </div>
                             )}
-                            <div className="flex justify-between text-sm">
-                                <span className="text-muted-foreground">From</span>
-                                <span className="font-mono text-xs truncate max-w-[190px]">{String(p.address || "")}</span>
+                            <div className="ap-row">
+                                <span className="muted">From</span>
+                                <span className="mono ap-small ap-trunc">{String(p.address || "")}</span>
                             </div>
                         </div>
-                        <p className="text-[11px] text-muted-foreground text-center">Gas &amp; fees are filled automatically from the Base network.</p>
+                        <p className="form-hint ap-center">Gas &amp; fees are filled automatically from the Base network.</p>
                     </div>
                 )}
             </div>
 
             {/* Action Buttons */}
-            <div className="px-5 py-4 border-t border-border bg-card/40 flex gap-3">
+            <div className="ap-foot">
                 <button
+                    type="button"
                     onClick={() => respond(false)}
                     disabled={closing}
-                    className="flex-1 py-2.5 rounded-xl border border-border bg-card/60 text-sm font-medium text-muted-foreground hover:bg-card hover:text-foreground transition-all disabled:opacity-50"
+                    className="btn secondary"
                 >
                     Deny
                 </button>
                 <button
+                    type="button"
                     onClick={() => respond(true)}
                     disabled={closing || (kind === "sign-message" && !messageReview) || ((kind === "sign" || kind === "send") && !request.network)}
-                    className={`flex-1 py-2.5 rounded-xl text-sm font-bold text-white transition-all disabled:opacity-50 ${isSend || messageDanger
-                        ? "bg-red-500 hover:bg-red-600"
-                        : isSign
-                            ? "bg-amber-500 hover:bg-amber-600"
-                            : "bg-blue-500 hover:bg-blue-600"
-                        }`}
+                    className={`btn${isSend || messageDanger ? " destructive" : ""}`}
                 >
                     {isConnect && "Connect"}
                     {isSign && (messageDanger ? "Sign anyway" : "Sign")}

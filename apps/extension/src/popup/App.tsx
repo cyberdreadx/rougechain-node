@@ -1,5 +1,8 @@
 import { useState, useEffect } from "react";
 import { Wallet, Coins, Image, MessageCircle, Mail, Settings, Lock } from "lucide-react";
+import { lockUnifiedWallet, hasEncryptedWallet } from "../lib/unified-wallet";
+import { getActiveNetwork } from "../lib/network";
+import { Toaster } from "./wallet/ui";
 import { initStorage } from "../lib/storage";
 import {
     loadUnifiedWallet,
@@ -47,13 +50,9 @@ export default function App() {
 
     if (!ready) {
         return (
-            <div className="flex items-center justify-center h-full bg-background">
-                <div className="text-center">
-                    <div className="logo-ring w-14 h-14 mx-auto">
-                        <img src="/xrge-logo.webp" alt="XRGE" className="animate-pulse" />
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-3">Loading...</p>
-                </div>
+            <div className="splash">
+                <img src="/xrge-logo.webp" alt="" />
+                <span>Opening your wallet…</span>
             </div>
         );
     }
@@ -99,35 +98,42 @@ export default function App() {
         );
     }
 
-    const tabs: { id: Tab; label: string; icon: typeof Wallet }[] = [
+    const tabs: { id: Exclude<Tab, "settings">; label: string; icon: typeof Wallet }[] = [
         { id: "wallet", label: "Wallet", icon: Wallet },
         { id: "tokens", label: "Tokens", icon: Coins },
         { id: "nfts", label: "NFTs", icon: Image },
         { id: "messenger", label: "Chat", icon: MessageCircle },
         { id: "mail", label: "Mail", icon: Mail },
-        { id: "settings", label: "Settings", icon: Settings },
     ];
+    const isMainnet = getActiveNetwork() === "mainnet";
+    const customNode = getCoreApiBaseUrl().includes("localhost");
+    const lock = async () => {
+        await lockUnifiedWallet();
+        setLocked(true);
+        setWallet(null);
+    };
 
     return (
-        <div className="flex flex-col h-full bg-background">
-            {/* Header */}
-            <div className="flex items-center justify-between px-4 py-2.5 border-b border-border bg-gradient-to-r from-card/90 via-card to-card/90 backdrop-blur-sm">
-                <div className="flex items-center gap-2.5">
-                    <div className="logo-ring w-7 h-7">
-                        <img src="/xrge-logo.webp" alt="XRGE" />
-                    </div>
-                    <span className="text-sm font-bold text-gradient-quantum tracking-tight">RougeChain</span>
+        <div className="shell">
+            <header className="topbar">
+                <div className="wordmark">
+                    <img src="/xrge-logo.webp" alt="" />
+                    RougeChain
                 </div>
-                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success/10 border border-success/20">
-                    <div className="w-1.5 h-1.5 rounded-full bg-success animate-pulse shadow-sm shadow-success/50" />
-                    <span className="text-[10px] text-success font-semibold">
-                        {getCoreApiBaseUrl().includes("testnet") ? "Testnet" : getCoreApiBaseUrl().includes("localhost") ? "Devnet" : "Mainnet"}
-                    </span>
+                <div className="topbar-actions">
+                    <span className={`status ${isMainnet && !customNode ? "live" : "warning"}`}>{customNode ? "Devnet" : isMainnet ? "Mainnet" : "Testnet"}</span>
+                    <button type="button" className={`icon-btn${activeTab === "settings" ? " active" : ""}`} aria-label="Settings" aria-pressed={activeTab === "settings"} onClick={() => setActiveTab(activeTab === "settings" ? "wallet" : "settings")}>
+                        <Settings size={17} />
+                    </button>
+                    {hasEncryptedWallet() && (
+                        <button type="button" className="icon-btn" aria-label="Lock wallet" title="Lock wallet" onClick={lock}>
+                            <Lock size={17} />
+                        </button>
+                    )}
                 </div>
-            </div>
+            </header>
 
-            {/* Tab content */}
-            <div className="flex-1 overflow-hidden">
+            <main className="shell-body">
                 {activeTab === "wallet" && wallet && <WalletTab wallet={wallet} onUpdate={setWallet} />}
                 {activeTab === "tokens" && wallet && <TokensTab wallet={wallet} />}
                 {activeTab === "nfts" && wallet && <NftsTab wallet={wallet} />}
@@ -138,30 +144,20 @@ export default function App() {
                         wallet={wallet}
                         onLock={() => { setLocked(true); setWallet(null); }}
                         onDisconnect={() => { setWallet(null); setLocked(false); }}
+                        onSwitch={setWallet}
                     />
                 )}
-            </div>
+            </main>
 
-            {/* Bottom tab bar */}
-            <div className="flex items-center border-t border-border tab-bar-glass">
+            <nav className="nav" aria-label="Sections">
                 {tabs.map(({ id, label, icon: Icon }) => (
-                    <button
-                        key={id}
-                        onClick={() => setActiveTab(id)}
-                        className={`flex-1 flex flex-col items-center gap-0.5 py-2.5 transition-all duration-200 relative ${
-                            activeTab === id
-                                ? "text-primary"
-                                : "text-muted-foreground hover:text-foreground"
-                        }`}
-                    >
-                        {activeTab === id && (
-                            <div className="absolute top-0 left-1/2 -translate-x-1/2 w-10 h-0.5 rounded-full bg-primary shadow-sm shadow-primary/50" />
-                        )}
-                        <Icon className={`w-4 h-4 transition-transform duration-200 ${activeTab === id ? "scale-110" : ""}`} />
-                        <span className={`text-[10px] ${activeTab === id ? "font-semibold" : "font-medium"}`}>{label}</span>
+                    <button key={id} type="button" className={activeTab === id ? "active" : ""} aria-current={activeTab === id ? "page" : undefined} onClick={() => setActiveTab(id)}>
+                        <Icon size={17} aria-hidden="true" />
+                        {label}
                     </button>
                 ))}
-            </div>
+            </nav>
+            <Toaster />
         </div>
     );
 }

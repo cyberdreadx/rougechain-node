@@ -22,6 +22,12 @@
         "paths": {
             "@/*": [
                 "./src/*"
+            ],
+            "@shield/*": [
+                "../site-next/src/shield/*"
+            ],
+            "@shield-locale/*": [
+                "../site-next/src/i18n/locales/*"
             ]
         }
     },

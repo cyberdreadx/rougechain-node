@@ -236,9 +236,31 @@ describe("explorer pages", () => {
     expect(within(swap).getByText(/0\.00003/)).toBeInTheDocument();
     expect(within(swap).getByText("XRGE-qBTC")).toBeInTheDocument();
     expect(screen.getByText("1 XRGE")).toBeInTheDocument();
-    expect(
-      screen.getByRole("region", { name: "Event logs" }),
-    ).toHaveTextContent("swap");
+    const logs = screen.getByRole("region", { name: "Event logs" });
+    expect(logs).toHaveTextContent("swap");
+    // Fields the event has no value for (order_id on a swap) are not shown as null.
+    expect(logs).toHaveTextContent('"pool_id": "XRGE-qBTC"');
+    expect(logs).not.toHaveTextContent("null");
+  });
+
+  it("a liquidity transaction shows both amounts, with the tokens taken from the pool", async () => {
+    const tx = structuredClone(txSwap) as typeof txSwap;
+    Object.assign(tx.tx, { tx_type: "add_liquidity" });
+    Object.assign(tx.receipt, { tx_type: "add_liquidity" });
+    // What add_liquidity carries on chain: the pool and two raw amounts, no token symbols.
+    Object.assign(tx.tx.payload, {
+      pool_id: "XRGE-qUSDC",
+      amount_a: 13579101,
+      amount_b: 99389661,
+      token_a_symbol: null,
+      token_b_symbol: null,
+    });
+    mockNode({ [`/tx/${SWAP}`]: tx });
+    renderAt(`/tx/${SWAP}`);
+    const amm = await screen.findByRole("region", { name: "Liquidity" });
+    expect(await within(amm).findByText(/13,579,101/)).toBeInTheDocument();
+    expect(within(amm).getByText(/99\.389661/)).toBeInTheDocument();
+    expect(within(amm).getByRole("link", { name: "qUSDC" })).toBeInTheDocument();
   });
 
   it("address detail shows balances with decimals, NFTs and activity", async () => {

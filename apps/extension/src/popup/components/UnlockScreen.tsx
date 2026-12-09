@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Lock, Shield, Loader2, Eye, EyeOff } from "lucide-react";
+import { Lock, Loader2, Eye, EyeOff } from "lucide-react";
 import { unlockUnifiedWallet, getLockedWalletMetadata, type UnifiedWallet } from "../../lib/unified-wallet";
 
 interface Props {
@@ -23,52 +23,60 @@ export default function UnlockScreen({ onUnlocked }: Props) {
             const wallet = await unlockUnifiedWallet(password);
             onUnlocked(wallet);
         } catch {
-            setError("Wrong password");
+            setError("That password did not open the wallet.");
         }
         setIsUnlocking(false);
     };
 
     return (
-        <div className="flex flex-col items-center justify-center h-full p-6 bg-background">
-            <img src="/xrge-logo.webp" alt="XRGE" className="w-16 h-16 rounded-2xl mb-4 glow-quantum" />
-
-            <h1 className="text-lg font-bold text-gradient-quantum mb-1">Vault Locked</h1>
-            {metadata?.displayName && (
-                <p className="text-xs text-muted-foreground mb-4">{metadata.displayName}</p>
-            )}
-
-            <div className="w-full max-w-xs space-y-3">
-                <div className="relative">
-                    <input
-                        type={showPassword ? "text" : "password"}
-                        placeholder="Enter password"
-                        value={password}
-                        onChange={e => { setPassword(e.target.value); setError(""); }}
-                        onKeyDown={e => e.key === "Enter" && handleUnlock()}
-                        className="w-full px-4 py-2.5 rounded-xl bg-input border border-border text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 pr-10"
-                    />
-                    <button
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                    >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                </div>
-
-                {error && <p className="text-xs text-destructive text-center">{error}</p>}
-
-                <button
-                    onClick={handleUnlock}
-                    disabled={!password || isUnlocking}
-                    className="w-full py-2.5 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
-                >
-                    {isUnlocking ? (
-                        <><Loader2 className="w-4 h-4 animate-spin" /> Unlocking...</>
-                    ) : (
-                        <><Shield className="w-4 h-4" /> Unlock</>
-                    )}
-                </button>
+        <div className="splash" style={{ padding: 24 }}>
+            <img src="/xrge-logo.webp" alt="" />
+            <div style={{ textAlign: "center" }}>
+                <h1 style={{ margin: 0, fontSize: 22, fontWeight: 500, letterSpacing: "-0.045em", color: "var(--ink)" }}>
+                    {metadata?.displayName ? `${metadata.displayName} is locked` : "Wallet locked"}
+                </h1>
+                <p style={{ margin: "6px 0 0" }}>Enter your password to open it.</p>
             </div>
+            <form
+                className="form"
+                style={{ width: "100%", maxWidth: 300 }}
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleUnlock();
+                }}
+            >
+                <label className="field">
+                    Password
+                    <span style={{ position: "relative", display: "block" }}>
+                        <input
+                            className="input"
+                            style={{ paddingRight: 40 }}
+                            type={showPassword ? "text" : "password"}
+                            autoComplete="current-password"
+                            autoFocus
+                            value={password}
+                            onChange={(e) => { setPassword(e.target.value); setError(""); }}
+                        />
+                        <button
+                            type="button"
+                            className="icon-btn"
+                            style={{ position: "absolute", right: 3, top: 3 }}
+                            aria-label={showPassword ? "Hide password" : "Show password"}
+                            onClick={() => setShowPassword(!showPassword)}
+                        >
+                            {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                        </button>
+                    </span>
+                </label>
+                {error && (
+                    <p className="form-error" role="alert">
+                        {error}
+                    </p>
+                )}
+                <button type="submit" className="btn block" disabled={!password || isUnlocking}>
+                    {isUnlocking ? <><Loader2 size={15} className="spin" /> Unlocking…</> : <><Lock size={15} /> Unlock</>}
+                </button>
+            </form>
         </div>
     );
 }

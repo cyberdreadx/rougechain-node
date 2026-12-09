@@ -1,209 +1,172 @@
-import { useState, useEffect, useCallback } from "react";
-import { Coins, Plus, RefreshCw, Check, Loader2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Plus, RefreshCw, Search } from "lucide-react";
 import type { UnifiedWallet } from "../../lib/unified-wallet";
-import { getCoreApiBaseUrl, getCoreApiHeaders } from "../../lib/network";
-import {
-    getWalletBalance,
-    getTokens,
-    TOKEN_SYMBOL,
-    type WalletBalance,
-    type TokenMeta,
-} from "../../lib/pqc-wallet";
 import { invalidate } from "../../lib/api-cache";
-import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
+import { getActiveNetwork } from "../../lib/network";
+import { signAndPostV2 } from "../../lib/tx-signer";
+import { MASKED_AMOUNT, useHideBalances, usePrices, useRougeAddress, useTokenMetadata, useWalletData } from "../wallet/data";
+import { describeAsset, formatUnitPrice } from "../wallet/format";
+import { Sheet, toast, TokenIcon } from "../wallet/ui";
 
 interface Props {
     wallet: UnifiedWallet;
 }
 
-// --- Signing utilities (canonical sorted JSON + ML-DSA-65) ---
-const sortKeysDeep = (obj: any): any => {
-    if (Array.isArray(obj)) return obj.map(sortKeysDeep);
-    if (obj && typeof obj === "object") {
-        const sorted: any = {};
-        for (const k of Object.keys(obj).sort()) sorted[k] = sortKeysDeep(obj[k]);
-        return sorted;
-    }
-    return obj;
-};
-const hexToBytes = (hex: string): Uint8Array => {
-    const bytes = new Uint8Array(hex.length / 2);
-    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-    return bytes;
-};
-const bytesToHex = (bytes: Uint8Array): string =>
-    Array.from(bytes).map(b => b.toString(16).padStart(2, "0")).join("");
+/** The node charges a fixed fee for creating a token, whatever the request says. */
+const TOKEN_CREATION_FEE = 100;
 
-export default function TokensTab({ wallet }: Props) {
-    const [balances, setBalances] = useState<WalletBalance[]>([]);
-    const [allTokens, setAllTokens] = useState<TokenMeta[]>([]);
-    const [isLoading, setIsLoading] = useState(true);
-    const [showCreate, setShowCreate] = useState(false);
-    const [tokenName, setTokenName] = useState("");
-    const [tokenSymbol, setTokenSymbol] = useState("");
-    const [tokenSupply, setTokenSupply] = useState("");
-    const [isCreating, setIsCreating] = useState(false);
-    const [createResult, setCreateResult] = useState<string | null>(null);
+function CreateTokenSheet({ wallet, xrge, taken, onClose, onCreated }: { wallet: UnifiedWallet; xrge: number; taken: Set<string>; onClose: () => void; onCreated: () => void }) {
+    const [name, setName] = useState("");
+    const [symbol, setSymbol] = useState("");
+    const [supply, setSupply] = useState("");
+    const [error, setError] = useState("");
+    const [busy, setBusy] = useState(false);
 
-    const refresh = useCallback(async (showSpinner = true) => {
-        if (showSpinner) setIsLoading(true);
+    const create = async () => {
+        setError("");
+        const sym = symbol.trim().toUpperCase();
+        if (!name.trim()) return setError("Give the token a name.");
+        if (!/^[A-Z0-9]{2,10}$/.test(sym)) return setError("The symbol is 2 to 10 letters or digits.");
+        if (taken.has(sym)) return setError(`${sym} already exists on this network.`);
+        if (!/^\d+$/.test(supply.trim())) return setError("The supply is a whole number.");
+        const total = Number(supply.trim());
+        if (!Number.isSafeInteger(total) || total <= 0) return setError("That supply is out of range.");
+        if (xrge < TOKEN_CREATION_FEE) return setError(`Creating a token costs ${TOKEN_CREATION_FEE} XRGE; this wallet has ${xrge.toLocaleString()}.`);
+        setBusy(true);
         try {
-            const [bal, tokens] = await Promise.all([
-                getWalletBalance(wallet.signingPublicKey),
-                getTokens(),
-            ]);
-            setBalances(bal);
-            setAllTokens(tokens);
-        } catch (err) {
-            console.error("TokensTab refresh:", err);
+            // Signed in the popup with the account's next nonce (the node requires it here).
+            await signAndPostV2(wallet, "/v2/token/create", { type: "create_token", token_name: name.trim(), token_symbol: sym, initial_supply: total }, { withNonce: true });
+            invalidate("tokens");
+            invalidate("balance");
+            toast.success(`${sym} created`, "The whole supply arrives in this wallet with the next block.");
+            onCreated();
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "The token was not created.");
+        } finally {
+            setBusy(false);
         }
-        setIsLoading(false);
-    }, [wallet.signingPublicKey]);
-
-    useEffect(() => {
-        refresh();
-        const interval = setInterval(() => refresh(false), 15_000);
-        return () => clearInterval(interval);
-    }, [refresh]);
-
-    const handleCreate = async () => {
-        if (!tokenName || !tokenSymbol || !tokenSupply || isCreating) return;
-        setIsCreating(true);
-        setCreateResult(null);
-        try {
-            // v2 client-side signed token creation (the v1 /token/create endpoint is retired — 410 Gone).
-            // withNonce: the node enforces account_nonce == next nonce on token creation.
-            const { signAndPostV2 } = await import("../../lib/tx-signer");
-            const data = await signAndPostV2(wallet, "/v2/token/create", {
-                type: "create_token",
-                token_name: tokenName,
-                token_symbol: tokenSymbol.toUpperCase(),
-                initial_supply: parseInt(tokenSupply),
-            }, { withNonce: true }).then((d) => d).catch((e) => ({ success: false, error: e.message }));
-            if (data.success) {
-                invalidate("tokens");
-                invalidate("balance");
-                setCreateResult(`Created ${tokenSymbol.toUpperCase()}`);
-                setTokenName("");
-                setTokenSymbol("");
-                setTokenSupply("");
-                setShowCreate(false);
-                setTimeout(() => { setCreateResult(null); refresh(); }, 2000);
-            } else {
-                setCreateResult(`Error: ${data.error || "Failed"}`);
-            }
-        } catch (err: any) {
-            setCreateResult(`Error: ${err.message}`);
-        }
-        setIsCreating(false);
     };
 
-    const myTokens = balances.filter(b => b.balance > 0);
+    return (
+        <Sheet title="Create a token" onClose={onClose}>
+            <form
+                className="form"
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    void create();
+                }}
+            >
+                <label className="field">
+                    Name
+                    <input className="input" placeholder="My Token" maxLength={40} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
+                </label>
+                <label className="field">
+                    Symbol
+                    <input className="input" placeholder="MTK" maxLength={10} autoComplete="off" value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} />
+                </label>
+                <label className="field">
+                    Total supply
+                    <input className="input" inputMode="numeric" placeholder="1000000" autoComplete="off" value={supply} onChange={(e) => setSupply(e.target.value)} />
+                </label>
+                <p className="notice">
+                    Costs {TOKEN_CREATION_FEE} XRGE. The whole supply goes to this wallet. The name and symbol cannot be changed afterwards.
+                </p>
+                {error && (
+                    <p className="form-error" role="alert">
+                        {error}
+                    </p>
+                )}
+                <button type="submit" className="btn block" disabled={busy || !name.trim() || !symbol.trim() || !supply.trim()}>
+                    {busy ? "Signing…" : "Create token"}
+                </button>
+            </form>
+        </Sheet>
+    );
+}
+
+export default function TokensTab({ wallet }: Props) {
+    const network = getActiveNetwork();
+    const { full: address } = useRougeAddress(wallet.signingPublicKey);
+    const data = useWalletData(wallet.signingPublicKey, address, network);
+    const metadata = useTokenMetadata(network);
+    const prices = usePrices(network);
+    const { hidden } = useHideBalances();
+    const [query, setQuery] = useState("");
+    const [creating, setCreating] = useState(false);
+
+    const held = useMemo(() => new Map(data.balances.map((b) => [b.symbol, b.balance])), [data.balances]);
+    const xrge = held.get("XRGE") ?? 0;
+    const tokens = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        return Object.values(metadata)
+            .filter((t) => !q || t.symbol.toLowerCase().includes(q) || (t.name ?? "").toLowerCase().includes(q))
+            .sort((a, b) => Number(b.symbol === "XRGE") - Number(a.symbol === "XRGE") || Number((held.get(b.symbol) ?? 0) > 0) - Number((held.get(a.symbol) ?? 0) > 0) || a.symbol.localeCompare(b.symbol));
+    }, [metadata, query, held]);
+    const loaded = Object.keys(metadata).length > 0;
 
     return (
-        <div className="flex flex-col h-full overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-                <span className="text-sm font-semibold text-foreground">Tokens</span>
-                <div className="flex items-center gap-2">
-                    <button onClick={() => setShowCreate(!showCreate)} className="text-primary hover:text-primary/80">
-                        <Plus className="w-4 h-4" />
-                    </button>
-                    <button onClick={() => refresh()} className="text-muted-foreground hover:text-primary">
-                        <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
-                    </button>
-                </div>
-            </div>
-
-            {createResult && (
-                <div className={`px-4 py-2 text-xs ${createResult.startsWith("Error") ? "bg-destructive/10 text-destructive" : "bg-success/10 text-success"}`}>
-                    {createResult}
-                </div>
-            )}
-
-            {showCreate && (
-                <div className="p-3 border-b border-border bg-card/80 space-y-2">
-                    <p className="text-xs font-medium text-foreground">Create Token</p>
-                    <input
-                        placeholder="Token name (e.g. My Token)"
-                        value={tokenName}
-                        onChange={e => setTokenName(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
-                    <input
-                        placeholder="Symbol (e.g. MTK)"
-                        value={tokenSymbol}
-                        onChange={e => setTokenSymbol(e.target.value.toUpperCase())}
-                        maxLength={10}
-                        className="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
-                    <input
-                        type="number"
-                        placeholder="Total supply"
-                        value={tokenSupply}
-                        onChange={e => setTokenSupply(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
-                    <p className="text-[10px] text-muted-foreground">Fee: 10 XRGE</p>
-                    <button
-                        onClick={handleCreate}
-                        disabled={!tokenName || !tokenSymbol || !tokenSupply || isCreating}
-                        className="w-full py-2 rounded-lg bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-50"
-                    >
-                        {isCreating ? <Loader2 className="w-3.5 h-3.5 animate-spin mx-auto" /> : "Create Token"}
-                    </button>
-                </div>
-            )}
-
-            <div className="flex-1 overflow-y-auto">
-                <div className="px-3 py-2">
-                    <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-2">Your Balances</p>
-                    {myTokens.length === 0 ? (
-                        <div className="text-center py-8 text-muted-foreground">
-                            <Coins className="w-8 h-8 mx-auto mb-2 opacity-30" />
-                            <p className="text-xs">No tokens yet</p>
-                            <p className="text-[10px] mt-1">Use the faucet or create a token</p>
+        <>
+            <div className="view">
+                <section className="panel">
+                    <div className="panel-head">
+                        <h2>Tokens on RougeChain</h2>
+                        <button type="button" className="icon-btn" aria-label="Refresh" onClick={data.refresh} disabled={data.refreshing}>
+                            <RefreshCw size={14} className={data.refreshing ? "spin" : ""} />
+                        </button>
+                    </div>
+                    <label className="field" style={{ position: "relative", marginBottom: 4 }}>
+                        <span className="sr-only">Search tokens</span>
+                        <Search size={14} style={{ position: "absolute", left: 11, top: 13, color: "var(--muted)" }} aria-hidden="true" />
+                        <input className="input" style={{ paddingLeft: 32 }} placeholder="Search by name or symbol" value={query} onChange={(e) => setQuery(e.target.value)} />
+                    </label>
+                    {!loaded ? (
+                        <p className="form-hint" style={{ marginTop: 10 }}>
+                            Loading tokens…
+                        </p>
+                    ) : tokens.length === 0 ? (
+                        <div className="empty-state">
+                            <h3>No token matches</h3>
+                            <p>Check the spelling, or create it.</p>
                         </div>
                     ) : (
-                        <div className="space-y-1">
-                            {myTokens.map(b => (
-                                <div key={b.symbol} className="flex items-center justify-between py-2.5 px-3 rounded-lg hover:bg-secondary/30 transition-colors">
-                                    <div className="flex items-center gap-2.5">
-                                        <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center text-sm">
-                                            {b.icon}
-                                        </div>
-                                        <div>
-                                            <p className="text-xs font-medium text-foreground">{b.symbol}</p>
-                                            <p className="text-[10px] text-muted-foreground">{b.name}</p>
-                                        </div>
-                                    </div>
-                                    <span className="text-xs font-mono text-foreground">
-                                        {b.balance.toLocaleString(undefined, { maximumFractionDigits: 4 })}
-                                    </span>
-                                </div>
-                            ))}
-                        </div>
+                        <ul className="asset-rows">
+                            {tokens.map((t) => {
+                                const balance = held.get(t.symbol) ?? 0;
+                                const d = describeAsset(t.symbol, balance, prices.perRaw[t.symbol]);
+                                const unit = prices.perRaw[t.symbol] ? prices.perRaw[t.symbol] * 10 ** (t.decimals ?? 0) : null;
+                                return (
+                                    <li key={t.symbol}>
+                                        <TokenIcon symbol={t.symbol} image={t.image} />
+                                        <span className="asset-name">
+                                            <strong>{t.symbol}</strong>
+                                            <small>{t.symbol === "XRGE" ? "RougeCoin" : t.name}</small>
+                                        </span>
+                                        <span className="asset-amount">
+                                            {balance > 0 ? <strong className="mono">{hidden ? MASKED_AMOUNT : d.balance}</strong> : <small>not held</small>}
+                                            {unit !== null && <small className="mono">{formatUnitPrice(unit)} each</small>}
+                                        </span>
+                                    </li>
+                                );
+                            })}
+                        </ul>
                     )}
-                </div>
-
-                {allTokens.length > 0 && (
-                    <div className="px-3 py-2 border-t border-border">
-                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-2">All Tokens on Chain</p>
-                        <div className="space-y-1">
-                            {allTokens.map(t => (
-                                <div key={t.symbol} className="flex items-center justify-between py-2 px-3 rounded-lg hover:bg-secondary/30 transition-colors">
-                                    <div>
-                                        <p className="text-xs font-medium text-foreground">{t.symbol}</p>
-                                        <p className="text-[10px] text-muted-foreground">{t.name}</p>
-                                    </div>
-                                    <p className="text-[10px] text-muted-foreground font-mono">
-                                        {t.creator ? `${t.creator.slice(0, 6)}...` : ""}
-                                    </p>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                )}
+                </section>
+                <button type="button" className="btn line block" onClick={() => setCreating(true)}>
+                    <Plus size={15} aria-hidden="true" /> Create a token
+                </button>
             </div>
-        </div>
+            {creating && (
+                <CreateTokenSheet
+                    wallet={wallet}
+                    xrge={xrge}
+                    taken={new Set(Object.keys(metadata).map((s) => s.toUpperCase()))}
+                    onClose={() => setCreating(false)}
+                    onCreated={() => {
+                        setCreating(false);
+                        data.refresh();
+                    }}
+                />
+            )}
+        </>
     );
 }

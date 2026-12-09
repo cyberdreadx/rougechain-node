@@ -7,8 +7,13 @@ export default defineConfig({
     resolve: {
         alias: {
             "@": path.resolve(__dirname, "./src"),
+            // Shielded pool V2: the wallet logic is the site's own reviewed module, used as it is.
+            "@shield-locale": path.resolve(__dirname, "../site-next/src/i18n/locales"),
+            "@shield": path.resolve(__dirname, "../site-next/src/shield"),
         },
     },
+    // The shielded wallet's prover is a module worker that imports the wasm-bindgen package.
+    worker: { format: "es" },
     build: {
         outDir: "dist",
         sourcemap: false,
@@ -18,6 +23,7 @@ export default defineConfig({
             input: {
                 popup: path.resolve(__dirname, "popup.html"),
                 approval: path.resolve(__dirname, "approval.html"),
+                shield: path.resolve(__dirname, "shield.html"),
                 "service-worker": path.resolve(__dirname, "src/background/service-worker.ts"),
                 content: path.resolve(__dirname, "src/content/inject.ts"),
                 provider: path.resolve(__dirname, "src/content/provider.ts"),

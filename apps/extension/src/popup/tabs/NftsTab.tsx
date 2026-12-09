@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Image, Plus, RefreshCw, Send, Loader2, ArrowLeft, Flame, Lock, Unlock } from "lucide-react";
+import { Image, Plus, RefreshCw, Send, Loader2, Flame, Lock, Unlock } from "lucide-react";
 import type { UnifiedWallet } from "../../lib/unified-wallet";
 import { getCoreApiBaseUrl, getCoreApiHeaders, ensureNodeChainId, bindToSelectedNetwork } from "../../lib/network";
 import {
@@ -10,12 +10,13 @@ import {
     type NftToken,
 } from "../../lib/pqc-wallet";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
+import { Sheet, toast } from "../wallet/ui";
 
 interface Props {
     wallet: UnifiedWallet;
 }
 
-type View = "gallery" | "create-collection" | "mint" | "transfer";
+type View = "gallery" | "create-collection" | "mint" | "transfer" | "detail";
 
 // --- Signing utilities (mirror WalletTab: canonical sorted JSON + ML-DSA-65) ---
 const sortKeysDeep = (obj: any): any => {
@@ -42,7 +43,7 @@ export default function NftsTab({ wallet }: Props) {
     const [collections, setCollections] = useState<NftCollection[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [view, setView] = useState<View>("gallery");
-    const [result, setResult] = useState<string | null>(null);
+    const [confirmBurn, setConfirmBurn] = useState(false);
 
     // Create collection state
     const [colSymbol, setColSymbol] = useState("");
@@ -89,8 +90,8 @@ export default function NftsTab({ wallet }: Props) {
     }, [refresh]);
 
     const showResult = (msg: string, isError = false) => {
-        setResult((isError ? "Error: " : "") + msg);
-        setTimeout(() => setResult(null), 3000);
+        if (isError) toast.error("That did not go through", msg);
+        else toast.success(msg, "It shows here with the next block.");
     };
 
     // Canonicalize + ML-DSA-65 sign the payload, then submit the v2 signed tx.
@@ -193,7 +194,6 @@ export default function NftsTab({ wallet }: Props) {
 
     const handleBurn = async (nft: NftToken) => {
         if (isSubmitting) return;
-        if (!confirm(`Burn "${nft.name}" permanently?`)) return;
         setIsSubmitting(true);
         try {
             await signAndPost("/v2/nft/burn", {
@@ -206,6 +206,9 @@ export default function NftsTab({ wallet }: Props) {
                 nonce: crypto.randomUUID(),
             });
             showResult(`Burned "${nft.name}"`);
+            setView("gallery");
+            setTransferNft(null);
+            setConfirmBurn(false);
             refresh();
         } catch (err: any) {
             showResult(err.message, true);
@@ -228,6 +231,7 @@ export default function NftsTab({ wallet }: Props) {
                 nonce: crypto.randomUUID(),
             });
             showResult(nft.locked ? "Unlocked" : "Locked");
+            setTransferNft({ ...nft, locked: !nft.locked });
             refresh();
         } catch (err: any) {
             showResult(err.message, true);
@@ -235,167 +239,232 @@ export default function NftsTab({ wallet }: Props) {
         setIsSubmitting(false);
     };
 
-    if (view === "create-collection") {
-        return (
-            <div className="flex flex-col h-full overflow-hidden">
-                <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
-                    <button onClick={() => setView("gallery")} className="text-muted-foreground hover:text-foreground"><ArrowLeft className="w-4 h-4" /></button>
-                    <span className="text-sm font-semibold text-foreground">Create Collection</span>
-                </div>
-                <div className="flex-1 overflow-y-auto p-3 space-y-2">
-                    <input placeholder="Symbol (e.g. ART)" value={colSymbol} onChange={e => setColSymbol(e.target.value.toUpperCase())} maxLength={10}
-                        className="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
-                    <input placeholder="Collection name" value={colName} onChange={e => setColName(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
-                    <input placeholder="Description (optional)" value={colDescription} onChange={e => setColDescription(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
-                    <input placeholder="Image URL (optional)" value={colImage} onChange={e => setColImage(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
-                    <div className="flex gap-2">
-                        <input type="number" placeholder="Max supply" value={colMaxSupply} onChange={e => setColMaxSupply(e.target.value)}
-                            className="flex-1 px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
-                        <input type="number" placeholder="Royalty bps (250=2.5%)" value={colRoyalty} onChange={e => setColRoyalty(e.target.value)}
-                            className="flex-1 px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
-                    </div>
-                    <input placeholder="Royalty recipient address (optional, defaults to you)" value={colRoyaltyRecipient} onChange={e => setColRoyaltyRecipient(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
-                    <p className="text-[10px] text-muted-foreground">Secondary-sale royalties go here. Leave blank to receive them yourself. Fixed at creation — must be a normal wallet, never a contract address (funds would be permanently lost).</p>
-                    <p className="text-[10px] text-muted-foreground">Fee: 50 XRGE</p>
-                    <button onClick={handleCreateCollection} disabled={!colSymbol || !colName || isSubmitting}
-                        className="w-full py-2.5 rounded-lg bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-50">
-                        {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin mx-auto" /> : "Create Collection"}
-                    </button>
-                </div>
-            </div>
-        );
-    }
-
-    if (view === "mint") {
-        const myCollections = collections.filter(c => c.creator === wallet.signingPublicKey && !c.frozen);
-        return (
-            <div className="flex flex-col h-full overflow-hidden">
-                <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
-                    <button onClick={() => setView("gallery")} className="text-muted-foreground hover:text-foreground"><ArrowLeft className="w-4 h-4" /></button>
-                    <span className="text-sm font-semibold text-foreground">Mint NFT</span>
-                </div>
-                <div className="flex-1 overflow-y-auto p-3 space-y-2">
-                    <select value={mintColId} onChange={e => setMintColId(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary">
-                        <option value="">Select collection...</option>
-                        {myCollections.map(c => (
-                            <option key={c.collection_id} value={c.collection_id}>{c.symbol} - {c.name} ({c.minted} minted)</option>
-                        ))}
-                    </select>
-                    {myCollections.length === 0 && (
-                        <p className="text-[10px] text-muted-foreground">No collections found. Create one first.</p>
-                    )}
-                    <input placeholder="NFT name (e.g. Piece #1)" value={mintName} onChange={e => setMintName(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
-                    <input placeholder="Metadata URI (optional)" value={mintUri} onChange={e => setMintUri(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
-                    <p className="text-[10px] text-muted-foreground">Fee: 5 XRGE per mint</p>
-                    <button onClick={handleMint} disabled={!mintColId || !mintName || isSubmitting}
-                        className="w-full py-2.5 rounded-lg bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-50">
-                        {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin mx-auto" /> : "Mint NFT"}
-                    </button>
-                </div>
-            </div>
-        );
-    }
-
-    if (view === "transfer" && transferNft) {
-        return (
-            <div className="flex flex-col h-full overflow-hidden">
-                <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
-                    <button onClick={() => { setView("gallery"); setTransferNft(null); }} className="text-muted-foreground hover:text-foreground"><ArrowLeft className="w-4 h-4" /></button>
-                    <span className="text-sm font-semibold text-foreground">Transfer NFT</span>
-                </div>
-                <div className="flex-1 overflow-y-auto p-3 space-y-2">
-                    <div className="p-3 rounded-lg bg-secondary/30 border border-border">
-                        <p className="text-xs font-medium text-foreground">{transferNft.name}</p>
-                        <p className="text-[10px] text-muted-foreground">Collection: {transferNft.collection_id.slice(0, 20)}...</p>
-                        <p className="text-[10px] text-muted-foreground">Token ID: {transferNft.token_id}</p>
-                    </div>
-                    <input placeholder="Recipient public key" value={transferTo} onChange={e => setTransferTo(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
-                    <input type="number" placeholder="Sale price in XRGE (optional, triggers royalty)" value={transferPrice} onChange={e => setTransferPrice(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-input border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
-                    <p className="text-[10px] text-muted-foreground">Fee: 1 XRGE</p>
-                    <button onClick={handleTransfer} disabled={!transferTo || isSubmitting}
-                        className="w-full py-2.5 rounded-lg bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90 disabled:opacity-50">
-                        {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin mx-auto" /> : "Transfer"}
-                    </button>
-                </div>
-            </div>
-        );
-    }
+    const collectionOf = (id: string) => collections.find((c) => c.collection_id === id);
+    const closeSheet = () => {
+        setView("gallery");
+        setTransferNft(null);
+        setConfirmBurn(false);
+    };
+    const busyLabel = (label: string) => (isSubmitting ? <><Loader2 size={15} className="spin" /> Signing…</> : label);
+    const myCollections = collections.filter((c) => c.creator === wallet.signingPublicKey && !c.frozen);
 
     return (
-        <div className="flex flex-col h-full overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-                <span className="text-sm font-semibold text-foreground">NFTs</span>
-                <div className="flex items-center gap-2">
-                    <button onClick={() => setView("create-collection")} className="text-primary hover:text-primary/80 text-[10px] font-medium">+ Collection</button>
-                    <button onClick={() => setView("mint")} className="text-primary hover:text-primary/80 text-[10px] font-medium">+ Mint</button>
-                    <button onClick={() => refresh()} className="text-muted-foreground hover:text-primary">
-                        <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
+        <>
+            <div className="view">
+                <section className="panel">
+                    <div className="panel-head">
+                        <h2>Your NFTs</h2>
+                        <button type="button" className="icon-btn" aria-label="Refresh" onClick={() => refresh()} disabled={isLoading}>
+                            <RefreshCw size={14} className={isLoading ? "spin" : ""} />
+                        </button>
+                    </div>
+                    {myNfts.length === 0 ? (
+                        <div className="empty-state">
+                            <h3>{isLoading ? "Loading…" : "No NFTs yet"}</h3>
+                            {!isLoading && <p>NFTs sent to this wallet, or minted by it, appear here.</p>}
+                        </div>
+                    ) : (
+                        <ul className="nft-grid">
+                            {myNfts.map((nft) => (
+                                <li key={`${nft.collection_id}-${nft.token_id}`}>
+                                    <button type="button" onClick={() => { setTransferNft(nft); setConfirmBurn(false); setView("detail"); }}>
+                                        <NftArt nft={nft} />
+                                        <strong>{nft.name}</strong>
+                                        <small>
+                                            {collectionOf(nft.collection_id)?.symbol ?? "NFT"} #{nft.token_id}
+                                            {nft.locked && " · locked"}
+                                        </small>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </section>
+                <div className="actions">
+                    <button type="button" className="btn line" onClick={() => setView("mint")}>
+                        <Plus size={15} aria-hidden="true" /> Mint
+                    </button>
+                    <button type="button" className="btn line" onClick={() => setView("create-collection")}>
+                        <Plus size={15} aria-hidden="true" /> New collection
                     </button>
                 </div>
             </div>
 
-            {result && (
-                <div className={`px-4 py-2 text-xs ${result.startsWith("Error") ? "bg-destructive/10 text-destructive" : "bg-success/10 text-success"}`}>
-                    {result}
-                </div>
+            {view === "detail" && transferNft && (
+                <Sheet title={transferNft.name} onClose={closeSheet}>
+                    <div className="nft-detail-art">
+                        <NftArt nft={transferNft} />
+                    </div>
+                    <dl className="review-list">
+                        <div>
+                            <dt>Collection</dt>
+                            <dd>{collectionOf(transferNft.collection_id)?.name ?? `${transferNft.collection_id.slice(0, 14)}…`}</dd>
+                        </div>
+                        <div>
+                            <dt>Token</dt>
+                            <dd className="mono">#{transferNft.token_id}</dd>
+                        </div>
+                        <div>
+                            <dt>State</dt>
+                            <dd>{transferNft.locked ? "Locked: it cannot be sent" : "Can be sent"}</dd>
+                        </div>
+                    </dl>
+                    {!confirmBurn ? (
+                        <div className="form">
+                            <button type="button" className="btn block" disabled={transferNft.locked || isSubmitting} onClick={() => setView("transfer")}>
+                                <Send size={15} aria-hidden="true" /> Send
+                            </button>
+                            <div className="actions">
+                                <button type="button" className="btn secondary" disabled={isSubmitting} onClick={() => void handleToggleLock(transferNft)}>
+                                    {transferNft.locked ? <Unlock size={15} aria-hidden="true" /> : <Lock size={15} aria-hidden="true" />}
+                                    {isSubmitting ? "Signing…" : transferNft.locked ? "Unlock" : "Lock"}
+                                </button>
+                                <button type="button" className="btn line" disabled={isSubmitting} onClick={() => setConfirmBurn(true)}>
+                                    <Flame size={15} aria-hidden="true" /> Burn
+                                </button>
+                            </div>
+                            <p className="form-hint">Locking or unlocking costs 0.1 XRGE.</p>
+                        </div>
+                    ) : (
+                        <div className="form">
+                            <p className="notice warning">Burning destroys this NFT for good. Nobody can bring it back. It costs 0.1 XRGE.</p>
+                            <div className="actions">
+                                <button type="button" className="btn secondary" onClick={() => setConfirmBurn(false)} disabled={isSubmitting}>
+                                    Keep it
+                                </button>
+                                <button type="button" className="btn line" onClick={() => void handleBurn(transferNft)} disabled={isSubmitting}>
+                                    {isSubmitting ? "Signing…" : "Burn it"}
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </Sheet>
             )}
 
-            <div className="flex-1 overflow-y-auto">
-                {myNfts.length === 0 ? (
-                    <div className="text-center py-10 text-muted-foreground">
-                        <Image className="w-10 h-10 mx-auto mb-2 opacity-30" />
-                        <p className="text-xs">No NFTs yet</p>
-                        <p className="text-[10px] mt-1">Create a collection and mint your first NFT</p>
-                    </div>
-                ) : (
-                    <div className="grid grid-cols-2 gap-2 p-3">
-                        {myNfts.map(nft => (
-                            <div key={`${nft.collection_id}-${nft.token_id}`}
-                                className="rounded-xl border border-border bg-card/60 overflow-hidden hover:border-primary/30 transition-colors">
-                                <div className="aspect-square bg-gradient-to-br from-primary/10 to-secondary/20 flex items-center justify-center">
-                                    {nft.metadata_uri ? (
-                                        <img src={nft.metadata_uri} alt={nft.name} className="w-full h-full object-cover"
-                                            onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
-                                    ) : (
-                                        <Image className="w-8 h-8 text-muted-foreground/30" />
-                                    )}
-                                </div>
-                                <div className="p-2">
-                                    <p className="text-[11px] font-medium text-foreground truncate">{nft.name}</p>
-                                    <p className="text-[9px] text-muted-foreground truncate">#{nft.token_id}</p>
-                                    <div className="flex gap-1 mt-1.5">
-                                        <button onClick={() => { setTransferNft(nft); setView("transfer"); }}
-                                            disabled={nft.locked}
-                                            className="flex-1 py-1 rounded bg-primary/10 text-primary text-[9px] font-medium hover:bg-primary/20 disabled:opacity-30"
-                                            title={nft.locked ? "NFT is locked" : "Transfer"}>
-                                            <Send className="w-2.5 h-2.5 mx-auto" />
-                                        </button>
-                                        <button onClick={() => handleToggleLock(nft)}
-                                            className="flex-1 py-1 rounded bg-secondary/50 text-foreground text-[9px] font-medium hover:bg-secondary"
-                                            title={nft.locked ? "Unlock" : "Lock"}>
-                                            {nft.locked ? <Unlock className="w-2.5 h-2.5 mx-auto" /> : <Lock className="w-2.5 h-2.5 mx-auto" />}
-                                        </button>
-                                        <button onClick={() => handleBurn(nft)}
-                                            className="flex-1 py-1 rounded bg-destructive/10 text-destructive text-[9px] font-medium hover:bg-destructive/20"
-                                            title="Burn">
-                                            <Flame className="w-2.5 h-2.5 mx-auto" />
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                )}
-            </div>
-        </div>
+            {view === "transfer" && transferNft && (
+                <Sheet title={`Send ${transferNft.name}`} onClose={() => setView("detail")}>
+                    <form
+                        className="form"
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleTransfer();
+                        }}
+                    >
+                        <label className="field">
+                            Recipient's public key
+                            <textarea className="input mono" rows={3} value={transferTo} onChange={(e) => setTransferTo(e.target.value.trim())} autoComplete="off" spellCheck={false} />
+                        </label>
+                        <label className="field">
+                            Sale price in XRGE (optional)
+                            <input className="input" inputMode="decimal" placeholder="0" value={transferPrice} onChange={(e) => setTransferPrice(e.target.value)} />
+                        </label>
+                        <p className="notice">Costs 1 XRGE. With a sale price, the collection's royalty is paid from it. A transfer cannot be undone.</p>
+                        <button type="submit" className="btn block" disabled={!transferTo || isSubmitting}>
+                            {busyLabel("Send NFT")}
+                        </button>
+                    </form>
+                </Sheet>
+            )}
+
+            {view === "mint" && (
+                <Sheet title="Mint an NFT" onClose={closeSheet}>
+                    {myCollections.length === 0 ? (
+                        <div className="empty-state">
+                            <h3>No collection to mint into</h3>
+                            <p>You can mint into collections this wallet created. Create one first.</p>
+                        </div>
+                    ) : (
+                        <form
+                            className="form"
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                void handleMint();
+                            }}
+                        >
+                            <label className="field">
+                                Collection
+                                <select className="input" value={mintColId} onChange={(e) => setMintColId(e.target.value)}>
+                                    <option value="">Choose a collection</option>
+                                    {myCollections.map((c) => (
+                                        <option key={c.collection_id} value={c.collection_id}>
+                                            {c.symbol} · {c.name} ({c.minted} minted)
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                            <label className="field">
+                                Name
+                                <input className="input" placeholder="Piece #1" value={mintName} onChange={(e) => setMintName(e.target.value)} />
+                            </label>
+                            <label className="field">
+                                Image or metadata address (optional)
+                                <input className="input" placeholder="https://…" value={mintUri} onChange={(e) => setMintUri(e.target.value)} autoComplete="off" />
+                            </label>
+                            <p className="notice">Costs 5 XRGE. The NFT goes to this wallet.</p>
+                            <button type="submit" className="btn block" disabled={!mintColId || !mintName || isSubmitting}>
+                                {busyLabel("Mint NFT")}
+                            </button>
+                        </form>
+                    )}
+                </Sheet>
+            )}
+
+            {view === "create-collection" && (
+                <Sheet title="New collection" onClose={closeSheet}>
+                    <form
+                        className="form"
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleCreateCollection();
+                        }}
+                    >
+                        <label className="field">
+                            Name
+                            <input className="input" placeholder="My Collection" value={colName} onChange={(e) => setColName(e.target.value)} />
+                        </label>
+                        <label className="field">
+                            Symbol
+                            <input className="input" placeholder="ART" maxLength={10} value={colSymbol} onChange={(e) => setColSymbol(e.target.value.toUpperCase())} />
+                        </label>
+                        <label className="field">
+                            Description (optional)
+                            <input className="input" value={colDescription} onChange={(e) => setColDescription(e.target.value)} />
+                        </label>
+                        <label className="field">
+                            Image address (optional)
+                            <input className="input" placeholder="https://…" value={colImage} onChange={(e) => setColImage(e.target.value)} autoComplete="off" />
+                        </label>
+                        <div className="field-pair">
+                            <label className="field">
+                                Max supply (optional)
+                                <input className="input" inputMode="numeric" value={colMaxSupply} onChange={(e) => setColMaxSupply(e.target.value)} />
+                            </label>
+                            <label className="field">
+                                Royalty, in 0.01 %
+                                <input className="input" inputMode="numeric" placeholder="250 = 2.5 %" value={colRoyalty} onChange={(e) => setColRoyalty(e.target.value)} />
+                            </label>
+                        </div>
+                        <label className="field">
+                            Royalty goes to (optional)
+                            <input className="input mono" placeholder="This wallet" value={colRoyaltyRecipient} onChange={(e) => setColRoyaltyRecipient(e.target.value)} autoComplete="off" spellCheck={false} />
+                        </label>
+                        <p className="notice">Costs 50 XRGE. The royalty and who receives it are fixed at creation. Use an ordinary wallet address for the royalty, or leave it empty to receive it yourself.</p>
+                        <button type="submit" className="btn block" disabled={!colSymbol || !colName || isSubmitting}>
+                            {busyLabel("Create collection")}
+                        </button>
+                    </form>
+                </Sheet>
+            )}
+        </>
+    );
+}
+
+/** The NFT's picture when its address loads as an image; a plain mark otherwise. */
+function NftArt({ nft }: { nft: NftToken }) {
+    const [broken, setBroken] = useState(false);
+    return (
+        <span className="nft-art">
+            {nft.metadata_uri && !broken ? <img src={nft.metadata_uri} alt="" loading="lazy" onError={() => setBroken(true)} /> : <Image size={22} aria-hidden="true" />}
+        </span>
     );
 }

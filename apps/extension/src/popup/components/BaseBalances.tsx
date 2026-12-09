@@ -3,6 +3,7 @@ import { ExternalLink, RefreshCw } from "lucide-react";
 import { deriveEvmAccount } from "../../lib/evm-wallet";
 import { BASE_MAINNET_CHAIN_ID, BASE_SEPOLIA_CHAIN_ID, getBalance, getChain, rpc } from "../../lib/evm-rpc";
 import { getActiveNetwork } from "../../lib/network";
+import { TokenIcon } from "../wallet/ui";
 
 /** ERC-20s shown on Base mainnet: the official XRGE contract and Circle's USDC. */
 const BASE_TOKENS: { symbol: string; address: string }[] = [
@@ -32,7 +33,7 @@ async function erc20(chainId: number, token: string, owner: string): Promise<str
  * Balances of this wallet's Base (Ethereum L2) account — the same recovery phrase, standard
  * Ethereum derivation. Where XRGE lands when bridged out of RougeChain.
  */
-export default function BaseBalances({ mnemonic }: { mnemonic?: string }) {
+export default function BaseBalances({ mnemonic, hidden }: { mnemonic?: string; hidden?: boolean }) {
     const account = useMemo(() => deriveEvmAccount(mnemonic), [mnemonic]);
     const chainId = getActiveNetwork() === "testnet" ? BASE_SEPOLIA_CHAIN_ID : BASE_MAINNET_CHAIN_ID;
     const chain = getChain(chainId);
@@ -62,27 +63,35 @@ export default function BaseBalances({ mnemonic }: { mnemonic?: string }) {
     if (!account) return null; // wallets without a recovery phrase have no Base account
 
     return (
-        <div className="px-3 py-2 border-b border-border">
-            <div className="flex items-center justify-between mb-1">
-                <p className="text-[10px] text-muted-foreground uppercase tracking-wider">
-                    {chainId === BASE_MAINNET_CHAIN_ID ? "Base" : "Base Sepolia"} · {account.address.slice(0, 6)}…{account.address.slice(-4)}
-                </p>
-                <div className="flex items-center gap-2">
-                    <button onClick={load} disabled={loading} title="Refresh" className="text-muted-foreground hover:text-foreground">
-                        <RefreshCw className={`w-3 h-3 ${loading ? "animate-spin" : ""}`} />
+        <section className="panel" aria-labelledby="base-title">
+            <div className="panel-head">
+                <h2 id="base-title">{chainId === BASE_MAINNET_CHAIN_ID ? "On Base" : "On Base Sepolia"}</h2>
+                <span style={{ display: "flex", alignItems: "center" }}>
+                    <button type="button" className="icon-btn" onClick={load} disabled={loading} aria-label="Refresh Base balances">
+                        <RefreshCw size={14} className={loading ? "spin" : ""} />
                     </button>
-                    <a href={`${chain.explorer}/address/${account.address}`} target="_blank" rel="noreferrer" title="View on explorer" className="text-muted-foreground hover:text-foreground">
-                        <ExternalLink className="w-3 h-3" />
+                    <a className="icon-btn" style={{ width: 28, height: 28, margin: "-4px -6px -4px 0" }} href={`${chain.explorer}/address/${account.address}`} target="_blank" rel="noreferrer" aria-label="View on the Base explorer">
+                        <ExternalLink size={14} />
                     </a>
-                </div>
+                </span>
             </div>
-            {error && <p className="text-[10px] text-destructive">{error}</p>}
-            {rows.map((r) => (
-                <div key={r.symbol} className="flex items-center justify-between py-1">
-                    <span className="text-xs text-foreground">{r.symbol}</span>
-                    <span className="text-xs text-foreground font-mono">{r.amount ?? "—"}</span>
-                </div>
-            ))}
-        </div>
+            <p className="form-hint mono" title={account.address}>
+                {account.address.slice(0, 10)}…{account.address.slice(-8)} · same recovery phrase
+            </p>
+            {error && <p className="form-error">{error}</p>}
+            <ul className="asset-rows" style={{ marginTop: 6 }}>
+                {rows.map((r) => (
+                    <li key={r.symbol}>
+                        <TokenIcon symbol={r.symbol} />
+                        <span className="asset-name">
+                            <strong>{r.symbol}</strong>
+                        </span>
+                        <span className="asset-amount">
+                            <strong className="mono">{hidden ? "••••••" : (r.amount ?? "—")}</strong>
+                        </span>
+                    </li>
+                ))}
+            </ul>
+        </section>
     );
 }

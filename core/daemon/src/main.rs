@@ -572,7 +572,7 @@ async fn main() -> Result<(), String> {
         .as_ref()
         .map(|p| peer::parse_peers(p))
         .unwrap_or_default();
-    let peer_manager = Arc::new(peer::PeerManager::new(initial_peers.clone(), args.public_url.clone(), args.node_name.clone()));
+    let peer_manager = Arc::new(peer::PeerManager::new(initial_peers.clone(), args.public_url.clone(), args.node_name.clone()).with_self_id(node.node_id()));
     let ws_broadcaster = Arc::new(WsBroadcaster::new());
     
     let bridge_claim_store = Arc::new(
@@ -1040,6 +1040,7 @@ fn build_http_router(state: AppState) -> Router {
         .route("/api/wallet/create", post(create_wallet))
         .route("/api/tx/submit", post(submit_tx))
         .route("/api/tx/broadcast", post(receive_broadcast_tx))
+        .route("/api/tx/broadcast-batch", post(receive_broadcast_tx_batch).layer(DefaultBodyLimit::max(TX_BROADCAST_BATCH_MAX_BYTES)))
         .route("/api/token/create", post(create_token))
         .route("/api/stake/submit", post(submit_stake))
         .route("/api/unstake/submit", post(submit_unstake))
@@ -3935,6 +3936,28 @@ async fn receive_broadcast_tx(
     }
 }
 
+/// Largest accepted `/api/tx/broadcast-batch` body: `peer::TX_GOSSIP_BATCH_MAX` ordinary
+/// transactions are about 1 MiB (a wallet-signed transfer is ~15 KB as JSON).
+const TX_BROADCAST_BATCH_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// Receive several transactions from a peer in one request (untrusted — each one goes through
+/// exactly the checks of `/api/tx/broadcast`: `add_tx_to_mempool`, signature first). Replies with
+/// how many this node took; the others were refused (already known, invalid, mempool full).
+async fn receive_broadcast_tx_batch(
+    State(state): State<AppState>,
+    Json(txs): Json<Vec<quantum_vault_types::TxV1>>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    if txs.len() > peer::TX_GOSSIP_BATCH_MAX {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let node = state.node.clone();
+    let total = txs.len();
+    let accepted = tokio::task::spawn_blocking(move || txs.into_iter().filter(|tx| node.add_tx_to_mempool(tx.clone()).is_ok()).count())
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(serde_json::json!({ "success": true, "total": total, "accepted": accepted })))
+}
+
 /// Largest accepted `/api/shield-v2/submit` body. A V2 envelope is about 0.4 MB (a proof of at
 /// most 200,000 bytes, hex-encoded, plus the body); 1 MiB leaves room without letting the route
 /// take the router's general 16 MiB.
@@ -6060,7 +6083,7 @@ async fn v2_transfer(
     }
 
     // V2 binding: the ONLY constructor for signed-payload txs (crate::v2_binding).
-    let tx = match crate::v2_binding::build_v2_tx("transfer", body.public_key.clone(), state.node.get_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload) { Ok(t) => t, Err(e) => return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e })))) };
+    let tx = match crate::v2_binding::build_v2_tx("transfer", body.public_key.clone(), state.node.reserve_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload) { Ok(t) => t, Err(e) => return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e })))) };
     
     let tx_clone = tx.clone();
     node.add_tx_to_mempool_verified(tx)
@@ -6139,7 +6162,7 @@ async fn batch_submit_core(
         let checked = v.and_then(|(signed_payload, expiry)| {
             batch_transfer_rules(node, req)?;
             // V2 binding: the ONLY constructor for signed-payload txs (crate::v2_binding).
-            let tx = crate::v2_binding::build_v2_tx("transfer", req.public_key.clone(), node.get_next_nonce(&req.public_key), &req.payload, req.signature.clone(), signed_payload)?;
+            let tx = crate::v2_binding::build_v2_tx("transfer", req.public_key.clone(), node.reserve_next_nonce(&req.public_key), &req.payload, req.signature.clone(), signed_payload)?;
             Ok((tx, expiry))
         });
         match checked {
@@ -6298,7 +6321,7 @@ async fn v2_create_token(
 
     // V2 binding: the ONLY constructor for signed-payload txs (crate::v2_binding).
     // TOKEN_MINTING: derived for the next block (mintable / max_supply validated there).
-    let tx = match crate::v2_binding::build_v2_tx_at("create_token", body.public_key.clone(), state.node.get_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload, next_height) { Ok(t) => t, Err(e) => return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e })))) };
+    let tx = match crate::v2_binding::build_v2_tx_at("create_token", body.public_key.clone(), state.node.reserve_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload, next_height) { Ok(t) => t, Err(e) => return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e })))) };
     if let Err(e) = crate::node::token_minting_tx_rule(&tx, next_height) {
         return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e }))));
     }
@@ -10127,7 +10150,7 @@ async fn v2_shield(
     }
 
     // V2 binding: the ONLY constructor for signed-payload txs (crate::v2_binding).
-    let tx = match crate::v2_binding::build_v2_tx("shield", body.public_key.clone(), state.node.get_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload) { Ok(t) => t, Err(e) => return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e })))) };
+    let tx = match crate::v2_binding::build_v2_tx("shield", body.public_key.clone(), state.node.reserve_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload) { Ok(t) => t, Err(e) => return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e })))) };
 
     let tx_clone = tx.clone();
     node.add_tx_to_mempool_verified(tx)
@@ -10232,7 +10255,7 @@ async fn v2_shielded_transfer(
     }
 
     // V2 binding: the ONLY constructor for signed-payload txs (crate::v2_binding).
-    let tx = match crate::v2_binding::build_v2_tx("shielded_transfer", body.public_key.clone(), state.node.get_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload) { Ok(t) => t, Err(e) => return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e })))) };
+    let tx = match crate::v2_binding::build_v2_tx("shielded_transfer", body.public_key.clone(), state.node.reserve_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload) { Ok(t) => t, Err(e) => return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e })))) };
 
     let tx_clone = tx.clone();
     node.add_tx_to_mempool_verified(tx)
@@ -10330,7 +10353,7 @@ async fn v2_unshield(
     }
 
     // V2 binding: the ONLY constructor for signed-payload txs (crate::v2_binding).
-    let tx = match crate::v2_binding::build_v2_tx("unshield", body.public_key.clone(), state.node.get_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload) { Ok(t) => t, Err(e) => return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e })))) };
+    let tx = match crate::v2_binding::build_v2_tx("unshield", body.public_key.clone(), state.node.reserve_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload) { Ok(t) => t, Err(e) => return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({ "success": false, "error": e })))) };
 
     let tx_clone = tx.clone();
     node.add_tx_to_mempool_verified(tx)
@@ -10733,7 +10756,7 @@ async fn v2_token_mint(
     }
 
     // V2 binding: the ONLY constructor for signed-payload txs (crate::v2_binding).
-    let tx = match crate::v2_binding::build_v2_tx_at("mint_tokens", body.public_key.clone(), state.node.get_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload, next_height) { Ok(t) => t, Err(e) => return Err(bad(StatusCode::BAD_REQUEST, e)) };
+    let tx = match crate::v2_binding::build_v2_tx_at("mint_tokens", body.public_key.clone(), state.node.reserve_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload, next_height) { Ok(t) => t, Err(e) => return Err(bad(StatusCode::BAD_REQUEST, e)) };
 
     // The consensus rule block apply will enforce (creator, mintable, cap, amount, fee), with its
     // own error messages. Supply that is already pending in the mempool is not counted here; a
@@ -10820,7 +10843,7 @@ async fn contract_execute_signed(
         return Err(gr_err(e));
     }
     let tx = crate::v2_binding::build_v2_tx("contract_call", body.public_key.clone(),
-        state.node.get_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload)
+        state.node.reserve_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload)
         .map_err(gr_err)?;
     let tx_id = quantum_vault_crypto::bytes_to_hex(&quantum_vault_crypto::sha256(&quantum_vault_types::encode_tx_v1(&tx)));
     let tx_clone = tx.clone();
@@ -10864,7 +10887,7 @@ async fn contract_publish_signed(
         return Err(gr_err(format!("deploying costs {} XRGE", fee)));
     }
     let tx = crate::v2_binding::build_v2_tx("contract_deploy", body.public_key.clone(),
-        state.node.get_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload)
+        state.node.reserve_next_nonce(&body.public_key), &body.payload, body.signature.clone(), signed_payload)
         .map_err(gr_err)?;
     let address = tx.payload.contract_addr.clone().unwrap_or_default();
     if state.contract_store.get_contract(&address).ok().flatten().is_some() {
