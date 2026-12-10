@@ -28,6 +28,8 @@ pub struct PeerManager {
     self_peers: Arc<RwLock<HashSet<String>>>,
     /// Peer addresses whose identity was read (so each is asked once).
     identity_checked: Arc<RwLock<HashSet<String>>>,
+    /// Wakes the sync loop before its pause is over (see [`PeerManager::wake_sync`]).
+    sync_wake: Arc<tokio::sync::Notify>,
 }
 
 impl PeerManager {
@@ -43,7 +45,15 @@ impl PeerManager {
             self_id: None,
             self_peers: Arc::new(RwLock::new(HashSet::new())),
             identity_checked: Arc::new(RwLock::new(HashSet::new())),
+            sync_wake: Arc::new(tokio::sync::Notify::new()),
         }
+    }
+
+    /// Ask the sync loop to run now. Called when a peer pushed a block this node could not attach
+    /// (a block further ahead than tip + 1): this node has missed a block and only a sync brings
+    /// it back, so it should not wait out the loop's pause first.
+    pub fn wake_sync(&self) {
+        self.sync_wake.notify_one();
     }
 
     /// Give the manager this process's node id, so it can recognise its own addresses.
@@ -272,6 +282,11 @@ pub fn apply_peer_blocks(node: &L1Node, peer_url: &str, mut peer_blocks: Vec<Blo
     for block in peer_blocks.into_iter().filter(|b| b.header.height > local_height) {
         let h = block.header.height;
         if let Err(e) = node.import_block(block) {
+            // Another path (a block pushed by a peer) attached this height while we were at it:
+            // not a failure of this peer, go on with the next block.
+            if node.get_tip_height()? >= h {
+                continue;
+            }
             // FAIL CLOSED: local chain state is exactly as before this block (import rollback).
             return Err(format!("Peer {} block {} rejected — sync stopped, local chain kept intact (no reset): {}", peer_url, h, e));
         }
@@ -327,7 +342,7 @@ where
 
 async fn fetch_blocks_from(peer_url: &str, from_height: u64, limit: usize) -> Result<Vec<BlockV1>, String> {
     let url = format!("{}/blocks?from_height={}&limit={}", peer_url, from_height, limit);
-    let response = reqwest::get(&url)
+    let response = http().get(&url).timeout(SYNC_PAGE_TIMEOUT).send()
         .await
         .map_err(|e| format!("Failed to fetch from {}: {}", peer_url, e))?;
     if !response.status().is_success() {
@@ -390,7 +405,7 @@ pub(crate) async fn pull_finality_from_peer(peer_url: &str, node: &L1Node) {
 /// Discover peers from a known peer
 async fn discover_peers(peer_url: &str) -> Result<Vec<String>, String> {
     let url = format!("{}/peers", peer_url);
-    let response = reqwest::get(&url)
+    let response = http().get(&url).timeout(Duration::from_secs(5)).send()
         .await
         .map_err(|e| format!("Failed to fetch peers from {}: {}", peer_url, e))?;
     
@@ -479,10 +494,22 @@ pub async fn start_peer_sync(peer_manager: Arc<PeerManager>, node: Arc<L1Node>) 
     let mut backoff_secs = 3u64;
     const MIN_SYNC_INTERVAL: u64 = 3;
     const MAX_SYNC_INTERVAL: u64 = 15;
+    const WOKEN_SYNC_MIN_GAP: Duration = Duration::from_secs(2);
+    let mut last_pass = Instant::now();
     
     // Continuous sync loop
     loop {
-        sleep(Duration::from_secs(backoff_secs)).await;
+        tokio::select! {
+            _ = sleep(Duration::from_secs(backoff_secs)) => {}
+            _ = peer_manager.sync_wake.notified() => {
+                // Woken because a pushed block did not attach. Not more often than every
+                // WOKEN_SYNC_MIN_GAP: each pass asks a peer for every block above our tip, and a
+                // peer in the middle of a burst should not serve that over and over.
+                let since = last_pass.elapsed();
+                if since < WOKEN_SYNC_MIN_GAP { sleep(WOKEN_SYNC_MIN_GAP - since).await; }
+            }
+        }
+        last_pass = Instant::now();
 
         peer_manager.drop_self_peers().await;
         let peers = peer_manager.get_active_peers().await;
@@ -561,32 +588,75 @@ pub async fn start_peer_sync(peer_manager: Arc<PeerManager>, node: Arc<L1Node>) 
     }
 }
 
-/// Broadcast a new block to all peers
+/// Blocks waiting for one peer beyond which the queue is emptied: the peer is too far behind to
+/// be fed block by block and catches up with its own sync.
+const BLOCK_PUSH_QUEUE_MAX: usize = 64;
+
+static BLOCK_PUSH_QUEUED: std::sync::OnceLock<std::sync::Mutex<HashMap<String, usize>>> = std::sync::OnceLock::new();
+
+/// Send a new block to all peers.
+///
+/// Each peer has its own queue and receives blocks one at a time, in the order they were
+/// produced: block N + 1 is sent after the peer answered for block N. Sending every block in
+/// its own task let a later block overtake an earlier one; the peer refused it (no parent yet),
+/// missed it for good and had to ask for the whole range again, at the moment the producer was
+/// busiest.
 pub async fn broadcast_block(peers: &[String], block: &BlockV1) {
+    static QUEUES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, tokio::sync::mpsc::UnboundedSender<BlockV1>>>> = std::sync::OnceLock::new();
+    let queues = QUEUES.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let counts = BLOCK_PUSH_QUEUED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
     for peer in peers {
-        let url = format!("{}/blocks/import", peer);
-        let block_clone = block.clone();
-        
-        tokio::spawn(async move {
-            let client = http();
-            match client
-                .post(&url)
-                .json(&block_clone)
-                .timeout(Duration::from_secs(5))
-                .send()
-                .await
-            {
-                Ok(res) if res.status().is_success() => {
-                    eprintln!("[peer] Broadcast block {} to {}", block_clone.header.height, url);
+        let sender = {
+            let mut queues = queues.lock().unwrap_or_else(|p| p.into_inner());
+            queues.entry(peer.clone()).or_insert_with(|| {
+                let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+                tokio::spawn(block_push_loop(peer.clone(), receiver));
+                sender
+            }).clone()
+        };
+        if sender.send(block.clone()).is_ok() {
+            *counts.lock().unwrap_or_else(|p| p.into_inner()).entry(peer.clone()).or_insert(0) += 1;
+        }
+    }
+}
+
+/// What to do with the blocks still queued for a peer after one was sent. Pure, for the test.
+/// A peer that did not take a block, or did not answer, will not take the ones after it either.
+fn drop_rest_after(taken: bool, queued: usize) -> bool {
+    !taken || queued > BLOCK_PUSH_QUEUE_MAX
+}
+
+async fn block_push_loop(peer: String, mut receiver: tokio::sync::mpsc::UnboundedReceiver<BlockV1>) {
+    let url = format!("{}/blocks/import", peer);
+    let counts = BLOCK_PUSH_QUEUED.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let took_one = |n: usize| {
+        let mut counts = counts.lock().unwrap_or_else(|p| p.into_inner());
+        let c = counts.entry(peer.clone()).or_insert(0);
+        *c = c.saturating_sub(n);
+        *c
+    };
+    while let Some(block) = receiver.recv().await {
+        let queued = took_one(1);
+        let height = block.header.height;
+        let taken = match http().post(&url).json(&block).timeout(Duration::from_secs(10)).send().await {
+            Ok(res) if res.status().is_success() => {
+                // The route answers 200 with `success: false` when the peer did not take the block.
+                let taken = res.json::<serde_json::Value>().await.ok().and_then(|v| v.get("success").and_then(|s| s.as_bool())).unwrap_or(true);
+                if taken {
+                    eprintln!("[peer] Broadcast block {} to {}", height, url);
+                } else {
+                    eprintln!("[peer] {} did not take block {} (it will sync)", url, height);
                 }
-                Ok(res) => {
-                    eprintln!("[peer] Failed to broadcast to {}: {}", url, res.status());
-                }
-                Err(e) => {
-                    eprintln!("[peer] Failed to broadcast to {}: {}", url, e);
-                }
+                taken
             }
-        });
+            Ok(res) => { eprintln!("[peer] Failed to broadcast to {}: {}", url, res.status()); false }
+            Err(e) => { eprintln!("[peer] Failed to broadcast to {}: {}", url, e); false }
+        };
+        if drop_rest_after(taken, queued) {
+            let mut dropped = 0usize;
+            while receiver.try_recv().is_ok() { dropped += 1; }
+            took_one(dropped);
+        }
     }
 }
 
@@ -597,8 +667,17 @@ use quantum_vault_types::TxV1;
 /// every transaction).
 fn http() -> &'static reqwest::Client {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    CLIENT.get_or_init(reqwest::Client::new)
+    // A peer that does not answer the connection attempt (switched off, or behind a firewall that
+    // drops packets) is given up after PEER_CONNECT_TIMEOUT. Without a limit the attempt lasts
+    // as long as the operating system retries, about two minutes, and everything queued behind
+    // it waits.
+    CLIENT.get_or_init(|| reqwest::Client::builder().connect_timeout(PEER_CONNECT_TIMEOUT).build().unwrap_or_else(|_| reqwest::Client::new()))
 }
+
+/// How long a connection attempt to a peer may take.
+pub(crate) const PEER_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long one page of blocks from a peer may take, connection and body together.
+const SYNC_PAGE_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Most transactions in one `/tx/broadcast-batch` request (the receiving route refuses more).
 pub const TX_GOSSIP_BATCH_MAX: usize = 64;
@@ -760,5 +839,67 @@ mod gossip_tests {
         assert!(!pm.add_peer("http://127.0.0.1:5101".into()).await);
         assert!(!pm.add_peer_with_name("http://127.0.0.1:5101/api".into(), Some("x".into())).await);
         assert!(pm.add_peer("https://third.example".into()).await);
+    }
+}
+
+#[cfg(test)]
+mod stall_tests {
+    use super::*;
+
+    /// A peer address that accepts no connection must cost seconds, not the operating system's
+    /// two minutes: 10.255.255.1 is not routed, so the attempt gets no answer at all.
+    #[tokio::test]
+    async fn a_peer_that_does_not_answer_is_given_up_quickly() {
+        let started = Instant::now();
+        let result = fetch_blocks_from("http://10.255.255.1:5101/api", 0, 10).await;
+        assert!(result.is_err());
+        assert!(started.elapsed() < PEER_CONNECT_TIMEOUT + Duration::from_secs(3), "took {:?}", started.elapsed());
+        let started = Instant::now();
+        assert!(discover_peers("http://10.255.255.1:5101/api").await.is_err());
+        assert!(started.elapsed() < Duration::from_secs(8), "took {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_peer_that_missed_a_block_is_not_sent_the_ones_after_it() {
+        assert!(!drop_rest_after(true, 0));
+        assert!(!drop_rest_after(true, BLOCK_PUSH_QUEUE_MAX));
+        assert!(drop_rest_after(false, 3), "refused or unanswered: the rest cannot attach");
+        assert!(drop_rest_after(true, BLOCK_PUSH_QUEUE_MAX + 1), "too far behind: let it sync");
+    }
+
+    /// Blocks reach a peer one at a time and in order, whatever the peer's answer times.
+    #[tokio::test]
+    async fn blocks_are_pushed_to_a_peer_in_order() {
+        use std::sync::Mutex as StdMutex;
+        let seen: Arc<StdMutex<Vec<u64>>> = Arc::new(StdMutex::new(Vec::new()));
+        let seen_srv = seen.clone();
+        let app = axum::Router::new().route("/api/blocks/import", axum::routing::post(move |axum::Json(b): axum::Json<BlockV1>| {
+            let seen = seen_srv.clone();
+            async move {
+                // the earlier a block, the slower the answer: unordered sending would reorder them
+                sleep(Duration::from_millis(60u64.saturating_sub(b.header.height * 10))).await;
+                seen.lock().unwrap().push(b.header.height);
+                axum::Json(serde_json::json!({"success": true}))
+            }
+        }));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let peer = format!("http://{}/api", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::Server::from_tcp(listener).unwrap().serve(app.into_make_service()).await.unwrap(); });
+        let mut block: BlockV1 = serde_json::from_value(serde_json::json!({
+            "version": 1, "txs": [], "proposer_sig": "", "hash": "",
+            "header": {"version": 1, "chain_id": "test", "height": 0, "time": 0, "prev_hash": "", "tx_hash": "", "proposer_pub_key": ""}
+        })).unwrap();
+        for h in 1..=5u64 { block.header.height = h; broadcast_block(&[peer.clone()], &block).await; }
+        for _ in 0..100 { if seen.lock().unwrap().len() == 5 { break; } sleep(Duration::from_millis(50)).await; }
+        assert_eq!(*seen.lock().unwrap(), vec![1, 2, 3, 4, 5]);
+    }
+
+    #[tokio::test]
+    async fn the_sync_loop_can_be_woken() {
+        let pm = PeerManager::new(vec![], None, None);
+        pm.wake_sync();
+        // a wake that came before the loop waits is kept, not lost
+        tokio::time::timeout(Duration::from_millis(200), pm.sync_wake.notified()).await.expect("woken");
     }
 }

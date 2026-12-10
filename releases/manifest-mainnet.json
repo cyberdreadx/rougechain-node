@@ -2,18 +2,18 @@
   "schema": 1,
   "network": "mainnet",
   "chain_id": "rougechain-mainnet-1",
-  "version": "1.6.22",
-  "released": "2026-12-09",
-  "source_commit": "d341011",
+  "version": "1.6.24",
+  "released": "2026-12-10",
+  "source_commit": "14168bc",
   "public_commit": null,
   "binary": {
-    "name": "quantum-vault-daemon-txgossip-d341011",
-    "url": "https://api.rougechain.io/releases/quantum-vault-daemon-txgossip-d341011",
+    "name": "quantum-vault-daemon-orderedpush-14168bc",
+    "url": "https://api.rougechain.io/releases/quantum-vault-daemon-orderedpush-14168bc",
     "mirrors": [
-      "https://github.com/cyberdreadx/rougechain-node/releases/download/v1.6.22/quantum-vault-daemon-txgossip-d341011"
+      "https://github.com/cyberdreadx/rougechain-node/releases/download/v1.6.24/quantum-vault-daemon-orderedpush-14168bc"
     ],
-    "sha256": "7943061db42e071955aedbf1b8b3c59cd978174ab9714913716d0cb913b8a5d8",
-    "size": 30145128
+    "sha256": "4fdd38aee35a83e0b7479e8851ee03cff5e8ca5e335cebe8af98a7ef8988c828",
+    "size": 30193192
   },
   "cli": {
     "name": "rougechain-290d4a2",
@@ -103,6 +103,6 @@
       "height": 360
     }
   ],
-  "notes_url": "https://docs.rougechain.io/running-a-node/release-1.6.22.html",
+  "notes_url": "https://docs.rougechain.io/running-a-node/release-1.6.24.html",
   "min_installer_version": "2.0.0"
 }

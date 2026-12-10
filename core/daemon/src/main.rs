@@ -2938,7 +2938,13 @@ async fn import_block(
             let _ = state.indexer.index_block(&block_clone);
             Ok(Json(ImportBlockResponse { success: true, error: None }))
         }
-        Err(e) => Ok(Json(ImportBlockResponse { success: false, error: Some(e) })),
+        Err(e) => {
+            // A block ahead of our tip that does not attach means we missed one: sync now.
+            if node.get_tip_height().map(|tip| block_clone.header.height > tip).unwrap_or(false) {
+                state.peer_manager.wake_sync();
+            }
+            Ok(Json(ImportBlockResponse { success: false, error: Some(e) }))
+        }
     }
 }
 
