@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 200">
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffaf91"/><stop offset=".45" stop-color="#ff5d9f"/><stop offset="1" stop-color="#8f3eef"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#eb4fa9" stop-opacity=".48"/><stop offset="1" stop-color="#8b3bd8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hill" x2="0" y2="1">
+      <stop stop-color="#4e2369"/><stop offset="1" stop-color="#0d0a1c"/>
+    </linearGradient>
+    <clipPath id="disc"><circle cx="602" cy="110" r="78"/></clipPath>
+    <path id="star" d="M0-5 1-1 5 0 1 1 0 5-1 1-5 0-1-1Z" fill="#ffe6ff"/>
+  </defs>
+  <ellipse fill="url(#halo)" cx="602" cy="122" rx="325" ry="172"/>
+  <g opacity=".8">
+    <use href="#star" x="304" y="68"/><use href="#star" x="482" y="34"/>
+    <use href="#star" x="704" y="61"/><use href="#star" x="790" y="24"/>
+    <path stroke="#d2baff" stroke-width="2" stroke-dasharray="2 73 2 132 2 51 2 90" d="M219 32h500M275 94h515M375 52h452M325 21h409M200 76h642"/>
+  </g>
+  <path clip-path="url(#disc)" fill="url(#sun)" d="M520 30h165v50H520zM520 82h165v11H520zM520 96h165v10H520zM520 110h165v8H520zM520 123h165v7H520zM520 136h165v6H520zM520 149h165v4H520z"/>
+  <path fill="url(#hill)" stroke="#ac63cf" d="M0 145 215 94 334 131 417 82 509 120 534 115 610 151 698 109 725 113 788 67 906 108V205H0Z"/>
+  <path fill="#120e24" stroke="#8854d2" d="M0 162 148 116 280 149 367 109 473 141 505 133 618 163 711 134 739 137 823 91 915 132V208H0Z"/>
+  <g fill="none" stroke="#a267ff" opacity=".48">
+    <path d="M250 183 367 109 310 181M367 109l57 62-55 28M367 109l106 32 72 50M367 109l146 73M505 133l68 49M505 133l-32 8-49 30M823 91l-84 46-54 54M823 91l-82 103M823 91l14 110M823 91l-46 109M823 91l77 50M711 134l-77 54M711 134l-18 59M739 137l43 43M201 173l168-42 125 26 104 15 121-20 111-32 82 32M275 185l91-30 229 28 225-35 99 26"/>
+  </g>
+</svg>

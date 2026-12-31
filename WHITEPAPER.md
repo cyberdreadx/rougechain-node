@@ -963,6 +963,8 @@ Social data is stored in a dedicated sled embedded database (`social-db`) with t
 | Tree | Key Format | Value | Purpose |
 |---|---|---|---|
 | `social_posts` | post_id (UUID) | JSON `SocialPost` | Post content and metadata |
+| `social_post_proofs` | post_id | JSON proof | The author's signed request for a post, or a link to a batch |
+| `social_proof_batches` | sha256 of payload | JSON signed request | One signature over several older posts |
 | `social_user_posts_idx` | `pubkey:reverse_timestamp` | post_id | User post index (newest first) |
 | `social_post_counts` | pubkey | u64 BE | Per-user post count |
 | `social_global_timeline` | `reverse_timestamp:post_id` | post_id | Global timeline (newest first) |

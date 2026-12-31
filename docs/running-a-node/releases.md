@@ -74,12 +74,21 @@ used only if the manifest's signature verifies and the file's sha256 matches the
 The example is abridged (`…`).
 
 All URLs are `https://`. Unknown fields are not allowed in schema 1; `installer` is the one
-optional field (an addition that old installers ignore, so the schema number did not change). The current manifests (release 1.6.24) list the
+optional field (an addition that old installers ignore, so the schema number did not change). The current manifests (mainnet: release 1.6.25) list the
 full schedule in `activations` (mainnet: 49, 90, 100, 150, 150, 160, 170, 190, 235, 235, 245, 260, `locked_edition` at 330 and `shield_v2` at 360; testnet
 also carries `validator_retirement` at 1240, `shield_v2` at 1480 and `locked_edition` at 1700) — see the [upgrade schedule](upgrade-schedule.md). The
 example above is the 1.6.0 manifest, kept because it shows `upgrade_before_height` and `mandatory`
-set; the 1.6.24 mainnet manifest has `mandatory: true` and `upgrade_before_height: 360`
-(SHIELD_V2), and the testnet manifest keeps `mandatory: true` and `upgrade_before_height: 1700`.
+set; the 1.6.25 mainnet manifest has `mandatory: true` and `upgrade_before_height: 360`
+(SHIELD_V2). The testnet manifest is on its own release line since 1.7.0 (a trial of consensus
+rounds, `consensus_r2b` at 2150, `upgrade_before_height: 2150`): see
+[release 1.7.0, testnet only](release-1.7.0-testnet.md),
+[release 1.7.1](release-1.7.1-testnet.md), [release 1.7.2](release-1.7.2-testnet.md),
+[release 1.7.3](release-1.7.3-testnet.md), [release 1.7.4](release-1.7.4-testnet.md),
+[release 1.7.5](release-1.7.5-testnet.md), [release 1.7.6](release-1.7.6-testnet.md),
+[release 1.7.7](release-1.7.7-testnet.md) and [release 1.7.8](release-1.7.8-testnet.md) (larger
+blocks: `block_bytes_8m` at 3090, `block_bytes_12m` at 3105, `upgrade_before_height: 3090`),
+[release 1.7.9](release-1.7.9-testnet.md), [release 1.7.10](release-1.7.10-testnet.md) (defective:
+use 1.7.11) and [release 1.7.11](release-1.7.11-testnet.md) (no rule change in any of the three).
 
 ## Signatures
 

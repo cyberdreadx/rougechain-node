@@ -262,6 +262,8 @@ The `payload` is JSON-serialized with keys sorted alphabetically, then signed wi
 | `/api/social/post/:postId` | GET | Get a single post with stats |
 | `/api/social/post/:postId/stats` | GET | Get post stats (likes, reposts, replies) |
 | `/api/social/post/:postId/replies` | GET | Get replies to a post |
+| `/api/social/post/:postId/proof` | GET | The author's kept signature on a post (see [Post proofs](../advanced/messaging.md#post-proofs)) |
+| `/api/social/user/:pubkey/unproven` | GET | A user's posts that have no kept signature |
 | `/api/social/timeline` | GET | Global timeline (newest first) |
 | `/api/v2/social/play` | POST | Record a play (signed) |
 | `/api/v2/social/like` | POST | Toggle like (signed) |
@@ -270,6 +272,7 @@ The `payload` is JSON-serialized with keys sorted alphabetically, then signed wi
 | `/api/v2/social/follow` | POST | Toggle follow (signed) |
 | `/api/v2/social/post` | POST | Create a post (signed) |
 | `/api/v2/social/post/delete` | POST | Delete a post (signed) |
+| `/api/v2/social/post/prove` | POST | Sign posts made before signatures were kept (signed) |
 | `/api/v2/social/repost` | POST | Toggle repost (signed) |
 | `/api/v2/social/feed` | POST | Get following feed (signed) |
 

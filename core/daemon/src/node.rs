@@ -9875,6 +9875,22 @@ impl L1Node {
         self.social_store.create_post(author_pubkey, body, reply_to_id)
     }
 
+    pub fn social_save_original_proof(&self, post_id: &str, record: &quantum_vault_storage::social_store::SignedRecord) -> Result<(), String> {
+        self.social_store.save_original_proof(post_id, record)
+    }
+
+    pub fn social_save_later_proof(&self, record: &quantum_vault_storage::social_store::SignedRecord, entries: &[(String, String)]) -> Result<usize, String> {
+        self.social_store.save_later_proof(record, entries)
+    }
+
+    pub fn social_get_post_proof(&self, post_id: &str) -> Result<Option<quantum_vault_storage::social_store::PostProof>, String> {
+        self.social_store.get_post_proof(post_id)
+    }
+
+    pub fn social_get_unproven_posts(&self, pubkey: &str, limit: usize) -> Result<(Vec<quantum_vault_storage::social_store::SocialPost>, usize), String> {
+        self.social_store.get_unproven_posts(pubkey, limit)
+    }
+
     pub fn social_get_post(&self, post_id: &str) -> Result<Option<quantum_vault_storage::social_store::SocialPost>, String> {
         self.social_store.get_post(post_id)
     }

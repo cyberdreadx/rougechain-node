@@ -1,4 +1,24 @@
 {
+  "havenRidge": {
+    "genre": "生存",
+    "mode": "21 个任务",
+    "blurb": "在林间空地为八人建造家园。保障食物、水和电力供应，度过七天停电期。",
+    "play": "开始游戏 Haven Ridge",
+    "save": "进度保存在此浏览器中。独立站点的存档可能不互通。",
+    "radio": "无需钱包。木屋中的无线电可读取 RougeChain 测试网信息或使用本地频道。"
+  },
+  "netrun": {
+    "genre": "益智",
+    "mode": "免费练习",
+    "blurb": "在被追踪到之前，在霓虹网格中连接代码。可以免费练习，也可以挑战实战模式。",
+    "play": "玩 NETRUN",
+    "live": "Live 模式需要兼容的钱包并支付 XRGE 入场费。"
+  },
+  "arcadePlayer": {
+    "info": "游戏信息",
+    "back": "返回游戏厅",
+    "loading": "正在加载游戏…"
+  },
   "meta": {
     "title": "RougeChain — 从创世起即后量子安全。",
     "description": "RougeChain — 基于 NIST 标准化格密码构建的后量子 Layer 1 区块链。",
@@ -125,7 +145,7 @@
     },
     "arcade": {
       "name": "游戏厅",
-      "description": "游戏即将推出。"
+      "description": "畅玩 Haven Ridge 和 NETRUN。"
     },
     "messenger": {
       "name": "消息",

@@ -262,6 +262,8 @@ RougeChain includes a built-in social layer for posts, likes, reposts, follows, 
 - `GET /api/social/post/:postId` — Single post with stats
 - `GET /api/social/post/:postId/stats` — Post engagement stats (likes, reposts, replies)
 - `GET /api/social/post/:postId/replies` — Threaded replies
+- `GET /api/social/post/:postId/proof` — The author's signature on a post
+- `GET /api/social/user/:pubkey/unproven` — User's posts with no kept signature (`{ posts, total }`, up to 100)
 - `GET /api/social/user/:pubkey/posts` — User's posts
 - `GET /api/social/track/:trackId/stats` — Track stats (plays, likes, comments)
 - `GET /api/social/track/:trackId/comments` — Track comments
@@ -272,6 +274,7 @@ RougeChain includes a built-in social layer for posts, likes, reposts, follows, 
 **Write (v2 signed POST):**
 - `POST /api/v2/social/post` — Create a post
 - `POST /api/v2/social/post/delete` — Delete your post
+- `POST /api/v2/social/post/prove` — Sign your older posts
 - `POST /api/v2/social/like` — Toggle like
 - `POST /api/v2/social/repost` — Toggle repost
 - `POST /api/v2/social/comment` — Post a comment
@@ -279,6 +282,41 @@ RougeChain includes a built-in social layer for posts, likes, reposts, follows, 
 - `POST /api/v2/social/follow` — Toggle follow
 - `POST /api/v2/social/play` — Record a play
 - `POST /api/v2/social/feed` — Get following feed (authenticated)
+
+### Post proofs
+
+The node keeps the signed request behind each post, so anyone can check who wrote it without
+trusting the node. Posts are still stored by the node, not in blocks.
+
+`GET /api/social/post/:postId/proof` returns `{ proof }`, which is `null` when there is none:
+
+```json
+{ "proof": { "kind": "original", "payload": "{\"body\":…}", "signature": "…", "public_key": "…", "signed_at": 1798555656371 } }
+```
+
+To check it, verify the ML-DSA-65 `signature` over the UTF-8 bytes of `payload` **exactly as
+given** (do not re-serialize it), and that `public_key` is the post's `author_pubkey`. Then:
+
+- `kind: "original"` is the request that made the post: `payload.body` and `payload.replyToId`
+  must equal the post's. The post's `id` and `created_at` are set by the node and are not signed.
+  A proof is given out 5 minutes after signing, when the request can no longer be replayed; until
+  then the answer is `{ "proof": null, "available_at": <ms> }`.
+- `kind: "later"` is a signature the author added afterwards. `payload.type` is `prove_posts` and
+  `payload.posts` must list the post's `id` with its hash. It shows that the author stands by the
+  post, as of `signed_at`; it does not show that they signed it when it was posted.
+
+The hash is the lowercase hex SHA-256 of these lines joined by `\n`: `rougechain-post-v1`, `id`,
+`created_at`, `reply_to_id` (empty if none), `body`.
+
+`POST /api/v2/social/post/prove` takes `{ "type": "prove_posts", "posts": [{ "id", "hash" }] }`
+(1 to 100 posts) and returns `{ "success": true, "proved": n }`. All posts must be the signer's and
+unchanged, or nothing is saved. A post that already has a proof keeps it. Deleting a post deletes
+its proof.
+
+A signed payload longer than 32 KiB is not kept: the post is still made, but it has no proof, and
+a `prove` request of that size is refused. After a post signed together with others is deleted,
+that signature (which lists the deleted post's `id` and hash, never its text) stays with the
+remaining posts.
 
 ### SDK Usage
 

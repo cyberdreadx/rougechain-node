@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,6 +21,48 @@ pub struct SocialPost {
     pub body: String,
     pub reply_to_id: Option<String>,
     pub created_at: String,
+}
+
+/// A signed request, kept exactly as it was verified so anyone can check it again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SignedRecord {
+    /// The JSON text whose UTF-8 bytes were signed (ML-DSA-65). Never re-serialize it.
+    pub payload: String,
+    pub signature: String,
+    pub public_key: String,
+    /// The signer's `timestamp` (ms).
+    pub signed_at: i64,
+}
+
+/// Who signed a post, and when.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum PostProof {
+    /// The request that created the post.
+    Original(SignedRecord),
+    /// The author signed the finished post afterwards (posts from before proofs were kept).
+    /// The payload lists `{ id, hash }` for every post signed together; see [`post_hash`].
+    Later(SignedRecord),
+}
+
+/// How a proof is stored: posts signed together share one record.
+#[derive(Serialize, Deserialize)]
+enum StoredProof {
+    Original(SignedRecord),
+    Batch(String),
+}
+
+/// What an author signs for an existing post: sha256 (hex) over its id, time, parent and body,
+/// joined by newlines. The body comes last, so its own newlines are unambiguous.
+pub fn post_hash(post: &SocialPost) -> String {
+    let text = format!(
+        "rougechain-post-v1\n{}\n{}\n{}\n{}",
+        post.id,
+        post.created_at,
+        post.reply_to_id.as_deref().unwrap_or(""),
+        post.body
+    );
+    hex::encode(Sha256::digest(text.as_bytes()))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -409,6 +452,98 @@ impl SocialStore {
         self.db.open_tree("social_reply_idx").map_err(|e| e.to_string())
     }
 
+    /// post_id → StoredProof
+    fn post_proofs_tree(&self) -> Result<sled::Tree, String> {
+        self.db.open_tree("social_post_proofs").map_err(|e| e.to_string())
+    }
+
+    /// sha256(payload) → SignedRecord covering several posts
+    fn proof_batches_tree(&self) -> Result<sled::Tree, String> {
+        self.db.open_tree("social_proof_batches").map_err(|e| e.to_string())
+    }
+
+    /// Keep the signed request that created a post.
+    pub fn save_original_proof(&self, post_id: &str, record: &SignedRecord) -> Result<(), String> {
+        let bytes = serde_json::to_vec(&StoredProof::Original(record.clone())).map_err(|e| e.to_string())?;
+        self.post_proofs_tree()?.insert(post_id.as_bytes(), bytes).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Keep an author's later signature over posts they already made. `entries` are the
+    /// `(post id, hash)` pairs in the signed payload; the caller has verified the signature.
+    /// Every entry must be the signer's own post, unchanged. Returns how many posts gained a
+    /// proof: ones that already have one keep it, so a later signature never replaces an original.
+    pub fn save_later_proof(&self, record: &SignedRecord, entries: &[(String, String)]) -> Result<usize, String> {
+        for (id, hash) in entries {
+            let post = self.get_post(id)?.ok_or_else(|| format!("Post not found: {id}"))?;
+            if post.author_pubkey != record.public_key {
+                return Err(format!("Not your post: {id}"));
+            }
+            if post_hash(&post) != *hash {
+                return Err(format!("Hash does not match post: {id}"));
+            }
+            if post.reply_to_id.as_deref().is_some_and(|r| r.contains('\n')) {
+                return Err(format!("Unsupported parent id: {id}"));
+            }
+        }
+        let key = hex::encode(Sha256::digest(record.payload.as_bytes()));
+        let proofs = self.post_proofs_tree()?;
+        let bytes = serde_json::to_vec(record).map_err(|e| e.to_string())?;
+        let batches = self.proof_batches_tree()?;
+        // Stored before the links, so a link never points at nothing.
+        let was_there = batches.insert(key.as_bytes(), bytes).map_err(|e| e.to_string())?.is_some();
+        let link = serde_json::to_vec(&StoredProof::Batch(key.clone())).map_err(|e| e.to_string())?;
+        let mut added = 0;
+        for (id, _) in entries {
+            // Insert only where there is none yet (atomic).
+            let res = proofs
+                .compare_and_swap(id.as_bytes(), None as Option<&[u8]>, Some(link.as_slice()))
+                .map_err(|e| e.to_string())?;
+            if res.is_ok() {
+                added += 1;
+            }
+        }
+        // A signature that gave no post a proof is not kept: repeating the request must not
+        // grow the database. One that was already stored may be in use, so it stays.
+        if added == 0 && !was_there {
+            batches.remove(key.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        Ok(added)
+    }
+
+    pub fn get_post_proof(&self, post_id: &str) -> Result<Option<PostProof>, String> {
+        let Some(v) = self.post_proofs_tree()?.get(post_id.as_bytes()).map_err(|e| e.to_string())? else {
+            return Ok(None);
+        };
+        match serde_json::from_slice(&v).map_err(|e| e.to_string())? {
+            StoredProof::Original(r) => Ok(Some(PostProof::Original(r))),
+            StoredProof::Batch(key) => match self.proof_batches_tree()?.get(key.as_bytes()).map_err(|e| e.to_string())? {
+                Some(b) => Ok(Some(PostProof::Later(serde_json::from_slice(&b).map_err(|e| e.to_string())?))),
+                None => Ok(None),
+            },
+        }
+    }
+
+    /// A user's posts that have no proof yet, newest first, and how many there are in all.
+    pub fn get_unproven_posts(&self, pubkey: &str, limit: usize) -> Result<(Vec<SocialPost>, usize), String> {
+        let proofs = self.post_proofs_tree()?;
+        let posts = self.posts_tree()?;
+        let mut out = Vec::new();
+        let mut total = 0;
+        for entry in self.user_posts_idx_tree()?.scan_prefix(format!("{}:", pubkey).as_bytes()) {
+            let (_, id) = entry.map_err(|e| e.to_string())?;
+            if proofs.contains_key(&id).map_err(|e| e.to_string())? {
+                continue;
+            }
+            let Some(bytes) = posts.get(&id).map_err(|e| e.to_string())? else { continue };
+            total += 1;
+            if out.len() < limit {
+                out.push(serde_json::from_slice(&bytes).map_err(|e| e.to_string())?);
+            }
+        }
+        Ok((out, total))
+    }
+
     fn reverse_ts() -> u64 {
         let now = chrono::Utc::now().timestamp_millis() as u64;
         u64::MAX - now
@@ -484,6 +619,8 @@ impl SocialStore {
         }
 
         posts.remove(post_id.as_bytes()).map_err(|e| e.to_string())?;
+        // An original proof holds the post's text: it goes too.
+        self.post_proofs_tree()?.remove(post_id.as_bytes()).map_err(|e| e.to_string())?;
 
         // Decrement user post count
         let counts = self.post_counts_tree()?;
@@ -824,6 +961,72 @@ mod likers_feed_tests {
         s.toggle_like("post-1", "erin").unwrap();
         assert_eq!(s.get_likers("post-1", 1, 0).unwrap().len(), 1);
         assert_eq!(s.get_likers("post-1", 50, 1).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn record(who: &str, payload: &str) -> SignedRecord {
+        SignedRecord { payload: payload.into(), signature: "sig".into(), public_key: who.into(), signed_at: 5 }
+    }
+
+    #[test]
+    fn post_hash_is_stable() {
+        // Clients compute this too (rougee-gram src/lib/postProof.ts): never change the format.
+        let post = SocialPost {
+            id: "id-1".into(),
+            author_pubkey: "alice".into(),
+            body: "héllo\nworld 🌅".into(),
+            reply_to_id: None,
+            created_at: "2026-01-02T03:04:05.123456789+00:00".into(),
+        };
+        assert_eq!(post_hash(&post), "4ec1ac42045f0c2e595f202363a1c565186763d8dec0f99e1053bdacc78b2cf2");
+    }
+
+    #[test]
+    fn proofs_original_later_and_delete() {
+        let (s, dir) = store();
+        let old1 = s.create_post("alice", "old 1", None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let old2 = s.create_post("alice", "old 2", Some(&old1.id)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let new = s.create_post("alice", "new", None).unwrap();
+        let bobs = s.create_post("bob", "bob's", None).unwrap();
+        let original = record("alice", "{\"body\":\"new\"}");
+        s.save_original_proof(&new.id, &original).unwrap();
+        assert_eq!(s.get_post_proof(&new.id).unwrap(), Some(PostProof::Original(original.clone())));
+        assert_eq!(s.get_post_proof(&old1.id).unwrap(), None);
+
+        let (list, total) = s.get_unproven_posts("alice", 1).unwrap();
+        assert_eq!((list.len(), total), (1, 2));
+        assert_eq!(list[0].id, old2.id);
+
+        let entry = |p: &SocialPost| (p.id.clone(), post_hash(p));
+        let later = record("alice", "{\"type\":\"prove_posts\"}");
+        // Someone else's post, a changed post or a missing one refuses the whole batch.
+        assert!(s.save_later_proof(&later, &[entry(&old1), entry(&bobs)]).is_err());
+        assert!(s.save_later_proof(&later, &[(old1.id.clone(), post_hash(&old2))]).is_err());
+        assert!(s.save_later_proof(&later, &[("nope".into(), "00".into())]).is_err());
+        assert_eq!(s.get_post_proof(&old1.id).unwrap(), None);
+
+        // The original proof is kept; the two old posts gain the later one.
+        assert_eq!(s.save_later_proof(&later, &[entry(&old1), entry(&old2), entry(&new)]).unwrap(), 2);
+        assert_eq!(s.get_post_proof(&old1.id).unwrap(), Some(PostProof::Later(later.clone())));
+        assert_eq!(s.get_post_proof(&new.id).unwrap(), Some(PostProof::Original(original)));
+        assert_eq!(s.get_unproven_posts("alice", 50).unwrap().1, 0);
+        let batches = s.proof_batches_tree().unwrap();
+        assert_eq!(batches.len(), 1);
+        // Signing them again proves nothing new and stores nothing; the same request arriving
+        // twice leaves the stored signature in place.
+        let again = record("alice", "{\"type\":\"prove_posts\",\"nonce\":2}");
+        assert_eq!(s.save_later_proof(&again, &[entry(&old1), entry(&old2)]).unwrap(), 0);
+        assert_eq!(s.save_later_proof(&later, &[entry(&old1), entry(&old2)]).unwrap(), 0);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(s.get_post_proof(&old2.id).unwrap(), Some(PostProof::Later(later.clone())));
+
+        s.delete_post(&new.id, "alice").unwrap();
+        s.delete_post(&old1.id, "alice").unwrap();
+        assert_eq!(s.get_post_proof(&new.id).unwrap(), None);
+        assert_eq!(s.get_post_proof(&old1.id).unwrap(), None);
+        assert_eq!(s.get_post_proof(&old2.id).unwrap(), Some(PostProof::Later(later)));
         let _ = std::fs::remove_dir_all(dir);
     }
 

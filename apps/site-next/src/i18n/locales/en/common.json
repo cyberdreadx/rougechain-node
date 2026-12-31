@@ -1,4 +1,24 @@
 {
+  "havenRidge": {
+    "genre": "Survival",
+    "mode": "21 missions",
+    "blurb": "Build a home for eight in a forest clearing. Keep everyone fed, hydrated and powered through a seven-day blackout.",
+    "play": "Play Haven Ridge",
+    "save": "Saves stay in this browser. Standalone saves may be separate.",
+    "radio": "No wallet required. The lodge radio can read RougeChain Testnet or use a local channel."
+  },
+  "netrun": {
+    "genre": "Puzzle",
+    "mode": "Free practice",
+    "blurb": "Chain together codes on a neon grid before the trace catches you. Practice for free or take on a live run.",
+    "play": "Play NETRUN",
+    "live": "Live runs require a compatible wallet and an XRGE entry fee."
+  },
+  "arcadePlayer": {
+    "info": "Game info",
+    "back": "Back to Arcade",
+    "loading": "Loading game…"
+  },
   "meta": {
     "title": "RougeChain — Post-quantum from genesis.",
     "description": "RougeChain — a post-quantum Layer 1 blockchain built on NIST-standardized lattice cryptography.",
@@ -125,7 +145,7 @@
     },
     "arcade": {
       "name": "Arcade",
-      "description": "Games coming soon."
+      "description": "Play Haven Ridge and NETRUN."
     },
     "messenger": {
       "name": "Messenger",

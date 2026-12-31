@@ -2,18 +2,16 @@
   "schema": 1,
   "network": "testnet",
   "chain_id": "rougechain-devnet-1",
-  "version": "1.6.24",
-  "released": "2026-12-10",
-  "source_commit": "14168bc",
+  "version": "1.7.11",
+  "released": "2026-12-14",
+  "source_commit": "b52605a",
   "public_commit": null,
   "binary": {
-    "name": "quantum-vault-daemon-orderedpush-14168bc",
-    "url": "https://api.rougechain.io/releases/quantum-vault-daemon-orderedpush-14168bc",
-    "mirrors": [
-      "https://github.com/cyberdreadx/rougechain-node/releases/download/v1.6.24/quantum-vault-daemon-orderedpush-14168bc"
-    ],
-    "sha256": "4fdd38aee35a83e0b7479e8851ee03cff5e8ca5e335cebe8af98a7ef8988c828",
-    "size": 30193192
+    "name": "quantum-vault-daemon-r2bsoak-b52605a",
+    "url": "https://api.rougechain.io/releases/quantum-vault-daemon-r2bsoak-b52605a",
+    "mirrors": [],
+    "sha256": "ef3d77cde54abb5e14a1b1c198706cd75f670f14e8bf22b0c50b6ce5e09cd61c",
+    "size": 31488704
   },
   "cli": {
     "name": "rougechain-290d4a2",
@@ -35,7 +33,7 @@
     "size": 106873
   },
   "mandatory": true,
-  "upgrade_before_height": 1700,
+  "upgrade_before_height": 3090,
   "activations": [
     {
       "name": "tx_uniqueness",
@@ -92,8 +90,20 @@
     {
       "name": "locked_edition",
       "height": 1700
+    },
+    {
+      "name": "consensus_r2b",
+      "height": 2150
+    },
+    {
+      "name": "block_bytes_8m",
+      "height": 3090
+    },
+    {
+      "name": "block_bytes_12m",
+      "height": 3105
     }
   ],
-  "notes_url": "https://docs.rougechain.io/running-a-node/release-1.6.24.html",
+  "notes_url": "https://docs.rougechain.io/running-a-node/release-1.7.11-testnet.html",
   "min_installer_version": "2.0.0"
 }

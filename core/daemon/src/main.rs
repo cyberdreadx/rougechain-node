@@ -1242,6 +1242,8 @@ fn build_http_router(state: AppState) -> Router {
         .route("/api/social/post/:postId", get(social_get_post))
         .route("/api/social/post/:postId/stats", get(social_post_stats))
         .route("/api/social/post/:postId/likers", get(social_post_likers))
+        .route("/api/social/post/:postId/proof", get(social_post_proof))
+        .route("/api/social/user/:pubkey/unproven", get(social_unproven_posts))
         .route("/api/social/post/:postId/replies", get(social_post_replies))
         .route("/api/social/user/:pubkey/posts", get(social_user_posts))
         .route("/api/social/user/:pubkey/feed", get(social_user_feed))
@@ -1254,6 +1256,7 @@ fn build_http_router(state: AppState) -> Router {
         .route("/api/v2/social/follow", post(social_follow_signed))
         .route("/api/v2/social/post", post(social_create_post_signed))
         .route("/api/v2/social/post/delete", post(social_delete_post_signed))
+        .route("/api/v2/social/post/prove", post(social_prove_posts_signed))
         .route("/api/v2/social/repost", post(social_repost_signed))
         .route("/api/v2/social/feed", post(social_following_feed_signed))
         .route("/api/v2/social/hide-track", post(social_hide_track_signed))
@@ -5243,11 +5246,12 @@ async fn verify_signed_tx_unrecorded(req: &SignedTransactionRequest) -> Result<(
 /// Verify a signed request for mail/messenger/names operations.
 /// Returns the authenticated public_key on success. Lighter than verify_signed_tx
 /// (no chain nonce needed). Includes anti-replay nonce checking.
-async fn verify_signed_request(
-    req: &SignedTransactionRequest,
-    nonce_store: &RwLock<HashMap<String, i64>>,
-) -> Result<String, String> {
-    let payload_bytes: Vec<u8> = if let Some(hex) = &req.payload_bytes_hex {
+/// How long after its `timestamp` a signed request is accepted.
+const SIGNED_REQUEST_TTL_MS: i64 = 5 * 60 * 1000;
+
+/// The exact bytes a request's signature covers.
+fn signed_request_bytes(req: &SignedTransactionRequest) -> Result<Vec<u8>, String> {
+    if let Some(hex) = &req.payload_bytes_hex {
         let raw = quantum_vault_crypto::hex_to_bytes(hex)
             .map_err(|e| format!("Invalid payload_bytes_hex: {}", e))?;
         let parsed: serde_json::Value = serde_json::from_slice(&raw)
@@ -5255,12 +5259,38 @@ async fn verify_signed_request(
         if parsed != req.payload {
             return Err("payload_bytes_hex does not match payload object".to_string());
         }
-        raw
+        Ok(raw)
     } else {
-        serde_json::to_string(&req.payload)
+        Ok(serde_json::to_string(&req.payload)
             .map_err(|e| format!("Failed to serialize payload: {}", e))?
-            .into_bytes()
-    };
+            .into_bytes())
+    }
+}
+
+/// The longest signed text kept as a proof. A post is at most 4000 bytes and a `prove_posts`
+/// request about 13 KiB, but a request may carry far more (spacing, extra fields) up to the HTTP
+/// body limit, and a proof is stored for as long as its post.
+const MAX_KEPT_PAYLOAD_BYTES: usize = 32 * 1024;
+
+/// A verified request as a record others can check for themselves.
+fn signed_record(req: &SignedTransactionRequest) -> Result<quantum_vault_storage::social_store::SignedRecord, String> {
+    let bytes = signed_request_bytes(req)?;
+    if bytes.len() > MAX_KEPT_PAYLOAD_BYTES {
+        return Err(format!("signed payload is too large to keep as a proof (max {MAX_KEPT_PAYLOAD_BYTES} bytes)"));
+    }
+    Ok(quantum_vault_storage::social_store::SignedRecord {
+        payload: String::from_utf8(bytes).map_err(|e| e.to_string())?,
+        signature: req.signature.clone(),
+        public_key: req.public_key.clone(),
+        signed_at: req.payload.get("timestamp").and_then(|v| v.as_i64()).unwrap_or(0),
+    })
+}
+
+async fn verify_signed_request(
+    req: &SignedTransactionRequest,
+    nonce_store: &RwLock<HashMap<String, i64>>,
+) -> Result<String, String> {
+    let payload_bytes = signed_request_bytes(req)?;
 
     let pk = req.public_key.clone();
     let sig = req.signature.clone();
@@ -5278,7 +5308,7 @@ async fn verify_signed_request(
     let timestamp = req.payload.get("timestamp").and_then(|v| v.as_i64())
         .ok_or_else(|| "payload must include a 'timestamp' field".to_string())?;
     let now = chrono::Utc::now().timestamp_millis();
-    let ttl_ms: i64 = 5 * 60 * 1000;
+    let ttl_ms = SIGNED_REQUEST_TTL_MS;
     if (now - timestamp).abs() > ttl_ms {
         return Err("Request expired (timestamp too old or too far in the future)".to_string());
     }
@@ -11536,6 +11566,41 @@ async fn social_get_post(
     }
 }
 
+/// The author's signature on a post: `{ proof: { kind, payload, signature, public_key,
+/// signed_at } }`. A request can still be replayed while it is fresh (another node, or this one
+/// after a restart, has not seen its nonce), so an original one is given out only once it has
+/// expired; until then `{ proof: null, available_at }`.
+async fn social_post_proof(
+    State(state): State<AppState>,
+    Path(post_id): Path<String>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    use quantum_vault_storage::social_store::PostProof;
+    match state.node.social_get_post_proof(&post_id) {
+        Ok(Some(PostProof::Original(r)))
+            if chrono::Utc::now().timestamp_millis() <= r.signed_at.saturating_add(SIGNED_REQUEST_TTL_MS) =>
+        {
+            let at = r.signed_at.saturating_add(SIGNED_REQUEST_TTL_MS);
+            (StatusCode::OK, Json(serde_json::json!({ "proof": null, "available_at": at })))
+        }
+        Ok(proof) => (StatusCode::OK, Json(serde_json::json!({ "proof": proof }))),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))),
+    }
+}
+
+/// The most posts one `prove` request may cover.
+const MAX_PROVE_POSTS: usize = 100;
+
+/// A user's posts with no kept signature (made before proofs were kept): `{ posts, total }`.
+async fn social_unproven_posts(
+    State(state): State<AppState>,
+    Path(pubkey): Path<String>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    match state.node.social_get_unproven_posts(&pubkey, MAX_PROVE_POSTS) {
+        Ok((posts, total)) => (StatusCode::OK, Json(serde_json::json!({ "posts": posts, "total": total }))),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))),
+    }
+}
+
 async fn social_post_stats(
     State(state): State<AppState>,
     Path(post_id): Path<String>,
@@ -11656,6 +11721,11 @@ async fn social_create_post_signed(
     }
     let reply_to_id = p.get("replyToId").and_then(|v| v.as_str());
     let post = state.node.social_create_post(&authed_key, post_body, reply_to_id).map_err(|e| signed_internal(&e))?;
+    // Keep the author's signature so anyone can check the post. The post itself is already made:
+    // failing here must not report it as failed.
+    if let Err(e) = signed_record(&body).and_then(|r| state.node.social_save_original_proof(&post.id, &r)) {
+        eprintln!("[social] could not keep the proof of post {}: {}", post.id, e);
+    }
     // A reply notifies the author of the post (or comment) it answers.
     if let Some(parent_id) = reply_to_id {
         if let Ok(Some(parent)) = state.node.social_get_post(parent_id) {
@@ -11664,6 +11734,35 @@ async fn social_create_post_signed(
         }
     }
     Ok(Json(serde_json::json!({ "success": true, "post": post })))
+}
+
+/// `{ type: "prove_posts", posts: [{ id, hash }] }` as `(id, hash)` pairs.
+fn prove_posts_entries(p: &serde_json::Value) -> Result<Vec<(String, String)>, String> {
+    if p.get("type").and_then(|v| v.as_str()) != Some("prove_posts") {
+        return Err("type must be prove_posts".to_string());
+    }
+    let list = p.get("posts").and_then(|v| v.as_array()).ok_or("posts is required")?;
+    if list.is_empty() || list.len() > MAX_PROVE_POSTS {
+        return Err(format!("posts must have 1 to {MAX_PROVE_POSTS} entries"));
+    }
+    list.iter()
+        .map(|x| {
+            let get = |k: &str| x.get(k).and_then(|v| v.as_str()).map(String::from);
+            get("id").zip(get("hash")).ok_or_else(|| "each post needs id and hash".to_string())
+        })
+        .collect()
+}
+
+/// An author signs posts they made before signatures were kept. One signature covers them all.
+async fn social_prove_posts_signed(
+    State(state): State<AppState>,
+    Json(body): Json<SignedTransactionRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    verify_signed_request(&body, &state.replay_nonces).await.map_err(|e| signed_err(&e))?;
+    let entries = prove_posts_entries(&body.payload).map_err(|e| signed_bad(&e))?;
+    let record = signed_record(&body).map_err(|e| signed_bad(&e))?;
+    let proved = state.node.social_save_later_proof(&record, &entries).map_err(|e| signed_bad(&e))?;
+    Ok(Json(serde_json::json!({ "success": true, "proved": proved })))
 }
 
 async fn social_delete_post_signed(
@@ -12309,6 +12408,50 @@ mod chain_id_api_tests {
         assert!(e.starts_with(REQUIRED_CODE), "{e}");
         set_test_require(None);
         set_test_api_chain_id(None);
+    }
+
+    /// A post's kept proof is the exact text that was signed, in both request forms.
+    #[tokio::test]
+    async fn a_signed_record_verifies_on_its_own() {
+        let kp = quantum_vault_crypto::pqc_keygen();
+        let store = RwLock::new(HashMap::new());
+        set_test_api_chain_id(None);
+        let mut plain = signed(&kp, serde_json::json!({"body": "h\u{e9}llo \u{1f305}\n\"x\""}), None);
+        // A client that signed its own spacing sends those bytes along.
+        let mut own = signed(&kp, plain.payload.clone(), None);
+        own.payload["nonce"] = "another-nonce-1".into();
+        let raw = serde_json::to_string_pretty(&own.payload).unwrap();
+        own.signature = quantum_vault_crypto::pqc_sign(&kp.secret_key_hex, raw.as_bytes()).unwrap();
+        own.payload_bytes_hex = Some(quantum_vault_crypto::bytes_to_hex(raw.as_bytes()));
+        for req in [&plain, &own] {
+            verify_signed_request(req, &store).await.unwrap();
+            let r = signed_record(req).unwrap();
+            assert!(quantum_vault_crypto::pqc_verify(&r.public_key, r.payload.as_bytes(), &r.signature).unwrap());
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&r.payload).unwrap(), req.payload);
+            assert_eq!(Some(r.signed_at), req.payload["timestamp"].as_i64());
+        }
+        assert_eq!(signed_record(&own).unwrap().payload, raw);
+        // A request padded past the limit is still a valid request, but is not kept.
+        let mut padded = signed(&kp, plain.payload.clone(), None);
+        padded.payload["nonce"] = "another-nonce-2".into();
+        let wide = format!("{}{}", " ".repeat(MAX_KEPT_PAYLOAD_BYTES), serde_json::to_string(&padded.payload).unwrap());
+        padded.signature = quantum_vault_crypto::pqc_sign(&kp.secret_key_hex, wide.as_bytes()).unwrap();
+        padded.payload_bytes_hex = Some(quantum_vault_crypto::bytes_to_hex(wide.as_bytes()));
+        verify_signed_request(&padded, &store).await.unwrap();
+        assert!(signed_record(&padded).is_err());
+        plain.payload["body"] = "changed".into();
+        assert!(verify_signed_request(&plain, &store).await.is_err());
+    }
+
+    #[test]
+    fn prove_posts_payload_rules() {
+        let one = serde_json::json!({"id": "a", "hash": "b"});
+        let p = |t: &str, posts: serde_json::Value| prove_posts_entries(&serde_json::json!({"type": t, "posts": posts}));
+        assert_eq!(p("prove_posts", serde_json::json!([one])).unwrap(), vec![("a".to_string(), "b".to_string())]);
+        assert!(p("transfer", serde_json::json!([one])).is_err());
+        assert!(p("prove_posts", serde_json::json!([])).is_err());
+        assert!(p("prove_posts", serde_json::json!([{"id": "a"}])).is_err());
+        assert!(p("prove_posts", serde_json::json!(vec![one.clone(); MAX_PROVE_POSTS + 1])).is_err());
     }
 
     /// Every handler that accepts a signed request goes through one of the two verifiers (which

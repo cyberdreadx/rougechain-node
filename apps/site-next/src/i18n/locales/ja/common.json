@@ -1,4 +1,24 @@
 {
+  "havenRidge": {
+    "genre": "サバイバル",
+    "mode": "21 ミッション",
+    "blurb": "森の中に8人の住まいを築こう。食料と水と電力を確保し、7日間の停電を乗り切ろう。",
+    "play": "Haven Ridge をプレイ",
+    "save": "このブラウザに保存されます。別サイトのセーブデータは共有されない場合があります。",
+    "radio": "ウォレットは不要です。ロッジの無線機では RougeChain テストネットの情報を読み取るか、ローカルチャンネルを使えます。"
+  },
+  "netrun": {
+    "genre": "パズル",
+    "mode": "無料練習",
+    "blurb": "追跡される前にネオングリッドでコードをつなげよう。無料練習とライブプレイが可能。",
+    "play": "NETRUN をプレイ",
+    "live": "Live モードには対応ウォレットと XRGE の参加料が必要です。"
+  },
+  "arcadePlayer": {
+    "info": "ゲーム情報",
+    "back": "アーケードに戻る",
+    "loading": "読み込み中…"
+  },
   "meta": {
     "title": "RougeChain — ジェネシスからポスト量子。",
     "description": "RougeChain — NIST標準化の格子暗号で構築されたポスト量子レイヤー1ブロックチェーン。",
@@ -125,7 +145,7 @@
     },
     "arcade": {
       "name": "アーケード",
-      "description": "ゲームは近日公開予定です。"
+      "description": "Haven Ridge と NETRUN をプレイ。"
     },
     "messenger": {
       "name": "メッセンジャー",

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -68,12 +68,12 @@ beforeEach(() => {
 });
 
 describe("pages area wiring", () => {
-  it("owns the apps/web paths and picks headers", () => {
-    expect(PAGES_PATHS).toEqual(["/validators", "/genesis-validators", "/node", "/agents", "/status", "/regenerate", "/privacy", "/learn/what-is-rougechain"]);
+  it("owns the page paths and picks headers", () => {
+    expect(PAGES_PATHS).toEqual(["/validators", "/genesis-validators", "/node", "/agents", "/status", "/regenerate", "/arcade", "/privacy", "/learn/what-is-rougechain"]);
     expect(featureHeaderProduct("/validators")).toBe("Validators");
     expect(featureHeaderProduct("/genesis-validators")).toBe("Validators");
     expect(featureHeaderProduct("/status")).toBe("Network");
-    for (const p of ["/node", "/agents", "/regenerate", "/privacy", "/learn/what-is-rougechain"]) expect(featureHeaderProduct(p)).toBeNull();
+    for (const p of ["/node", "/agents", "/regenerate", "/arcade", "/privacy", "/learn/what-is-rougechain"]) expect(featureHeaderProduct(p)).toBeNull();
   });
 });
 
@@ -427,5 +427,52 @@ describe("pages i18n", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "プライバシーポリシー" })).toBeInTheDocument();
     expect(screen.getByText(/このポリシーは英語で提供されています/)).toBeInTheDocument();
     expect(screen.getByText(/is committed to/)).toBeInTheDocument();
+  });
+});
+
+describe("/arcade", () => {
+  it("keeps Play available without an empty cover slot if image decoding fails", async () => {
+    mockFetch();
+    renderAt("/arcade");
+    const card = await screen.findByRole("article", { name: "Haven Ridge" });
+    const cover = card.querySelector("img");
+    expect(cover).toBeInTheDocument();
+    fireEvent.error(cover!);
+    expect(card.querySelector("img")).toBeNull();
+    expect(within(card).getByRole("button", { name: /Play Haven Ridge/ })).toBeVisible();
+  });
+
+  it.each([
+    ["Haven Ridge", "https://haven-ridge-sim-847.eharouge.chatgpt.site/"],
+    ["NETRUN", "https://cyberdreadx.dev/?open=netrun"],
+  ])("plays %s inside Arcade and unloads it on exit", async (name, url) => {
+    mockFetch();
+    renderAt("/arcade");
+    const play = await screen.findByRole("button", { name: "Play " + name });
+    expect(document.querySelector("iframe")).toBeNull();
+    fireEvent.click(play);
+    expect(await screen.findByTitle(name)).toHaveAttribute("src", url);
+    fireEvent.click(screen.getByRole("button", { name: "Back to Arcade" }));
+    expect(document.querySelector("iframe")).toBeNull();
+  });
+
+  it("reveals the correct game notes without starting a game", async () => {
+    mockFetch();
+    renderAt("/arcade");
+    const notes = await screen.findByRole("button", { name: /Game info · NETRUN/ });
+    expect(notes).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(notes);
+    expect(screen.getByText(/XRGE entry fee/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Game info · Haven Ridge/ }));
+    expect(screen.getByText(/XRGE entry fee/)).not.toBeVisible();
+    expect(screen.getByText(/Standalone saves/)).toBeVisible();
+    expect(document.querySelector("iframe")).toBeNull();
+  });
+
+  it("ignores unrecognized game URLs", async () => {
+    mockFetch();
+    renderAt("/arcade?game=https://example.org");
+    await screen.findByRole("article", { name: "NETRUN" });
+    expect(document.querySelector("iframe")).toBeNull();
   });
 });
